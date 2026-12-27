@@ -2,6 +2,7 @@
   "name": "ez-paseo-plugins",
   "version": "0.1.0",
   "description": "Paseo 플러그인 여섯을 한 번에 받는다",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "type": "module",
   "bin": "install.mjs",

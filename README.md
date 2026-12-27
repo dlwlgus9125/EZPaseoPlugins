@@ -56,4 +56,11 @@ Paseo에 적는 이름은 폴더 이름 앞에 `ez-`를 붙인 것입니다. 저
 
 Windows 11, Paseo 0.22.3입니다. macOS와 Linux에서는 설치해 보지 않았습니다.
 
-다른 사람의 글과 글꼴이 들어 있습니다. [THIRD-PARTY.md](THIRD-PARTY.md)를 봅니다.
+## 라이선스
+
+소스 공개, 비상업용입니다. [PolyForm Noncommercial 1.0.0](LICENSE.md)을 따릅니다.
+
+- 비상업적으로는 쓰고, 고치고, 다시 공유해도 됩니다. 공유할 때는 `LICENSE.md`를 함께 전달합니다.
+- **상업적 이용은 따로 허가를 받아야 합니다.** [이슈](https://github.com/dlwlgus9125/EZPaseoPlugins/issues)로 문의해 주세요.
+- 정확한 조건은 위의 요약이 아니라 `LICENSE.md`의 원문을 따릅니다.
+- 함께 든 다른 사람의 글과 글꼴은 저마다의 라이선스를 따릅니다. [THIRD-PARTY.md](THIRD-PARTY.md)를 봅니다.
