@@ -17,7 +17,7 @@ export const heard = (words: Said[], doc: { shown?: string; answer?: { at: strin
   return want ? words.find(row => row.at > after && [row.text, ...row.text.split(/\n|(?<=[.!?~…])\s/)].some(part => plain(part) === want))?.text : undefined;
 };
 /** 넘기거나 시작하지 말라는 말씀은 어디에 있든 승인이 아니다. "걱정하지 말고 넘겨"는 승인이다. */
-const NOT_THIS = /(넘기|맡기|(진행|시작|착수|승인|실행)하?)(지[는도]?\s?(마|말|않|못)|면\s?안)|(?<![가-힣])안\s?(넘기|넘길|넘겨|맡기|맡길|맡겨)|\b(don'?t|do not|not)\s+(yet|start|proceed|begin|approve|hand|delegate|do)\b/i;
+const NOT_THIS = /(넘기|맡기|(진행|시작|착수|승인|실행)하?)(지[는도]?\s?(마|말|않|못)|[은는을를]?\s?(안|못)(?![가-힣])|면\s?안)|하지\s?(마(세요|십시오|요|라)?|말(아|아요|아\s?(줘|주세요)|자|라))[\s.!~…"'”’]*$|(?<![가-힣])안\s?(넘기|넘길|넘겨|맡기|맡길|맡겨)|\b(don'?t|do not|not)\s+(yet|start|proceed|begin|approve|hand|delegate|do)\b/i;
 /** 미루거나 거절로 시작하는 말씀. 옮겨 적은 말이 진짜여도 이것을 승인으로 적지 않는다. 애매하면 승인이 아닌 쪽으로 읽고 다시 여쭙게 한다. */
 export const refusal = (said: string) => NOT_THIS.test(said) || /^["'“‘\s]*(아니(요|오|야)?(?![가-힣])|아직(은|요)?(\s*(아니|안|못|일러|이르)|[\s.!~…"'”’]*$)|나중에|기다려|미뤄|안\s?(돼|되|된|됩|할|해|하)|하지\s?(마|말)|취소|보류|그만|중단|멈춰|멈추|거절|반대|승인(을|은)?\s*(하지|안|못|보류|취소|거부|거절|아니)|(no|not|don'?t|do not|stop|reject)\b)/i.test(said);
 export const NOT_YES = "승인이 아닌 말씀으로 보입니다. 시작하지 않습니다. 고칠 것을 말씀하셨으면 고쳐 다시 내고, 뜻이 갈리면 여쭙니다";
