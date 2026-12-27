@@ -1,0 +1,1 @@
+{ "id": "ez-graph", "name": "그래프", "description": "누가 누구에게 무엇을 맡겼고 지금 어디까지 갔는지 그린다", "requirements": { "paseo": ">=0.22.3" } }

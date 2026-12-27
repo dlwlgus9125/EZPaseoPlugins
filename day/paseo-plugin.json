@@ -1,0 +1,1 @@
+{ "id": "ez-day", "name": "내 하루", "description": "할 일, 일정, 알림, 메모, 예약, 아침 브리핑", "requirements": { "paseo": ">=0.22.3" } }

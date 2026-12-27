@@ -1,0 +1,11 @@
+{
+  "name": "ez-paseo-plugins",
+  "version": "0.1.0",
+  "description": "Paseo 플러그인 여섯을 한 번에 받는다",
+  "private": true,
+  "type": "module",
+  "bin": "install.mjs",
+  "files": ["install.mjs"],
+  "engines": { "node": ">=20" },
+  "repository": { "type": "git", "url": "git+https://github.com/dlwlgus9125/EZPaseoPlugins.git" }
+}

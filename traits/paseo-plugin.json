@@ -1,0 +1,1 @@
+{ "id": "ez-traits", "name": "특성", "description": "고른 대화에 일하는 성격을 붙인다", "requirements": { "paseo": ">=0.22.3" } }

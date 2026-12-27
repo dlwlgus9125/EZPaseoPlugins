@@ -1,0 +1,1 @@
+{ "id": "ez-slide", "name": "EZSlide", "description": "대화 옆에서 슬라이드를 함께 고친다", "requirements": { "paseo": ">=0.22.3" }, "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]] }

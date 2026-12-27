@@ -1,0 +1,1 @@
+{ "id": "ez-orchestration", "name": "오케스트레이션", "description": "비서가 업무를 받아 인터뷰하고, 업무 지휘와 팀장과 작업자가 나눠 일한다", "requirements": { "paseo": ">=0.22.3" }, "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]] }

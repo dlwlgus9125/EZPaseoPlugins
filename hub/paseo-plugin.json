@@ -1,0 +1,1 @@
+{ "id": "ez-hub", "name": "허브", "description": "답을 기다리는 대화를 한 자리에서 읽고 답한다", "requirements": { "paseo": ">=0.22.3" } }
