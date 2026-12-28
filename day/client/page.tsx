@@ -1,7 +1,7 @@
 // 내 하루 화면. 장부는 서버에 있고, 바뀔 때마다 전체를 받아 그린다.
 import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { openExternalUrl, useRpc, useSubscription, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import type { Change, Todo } from "../shared/ledger";
 import { changeRpc, daySubscription, readRpc, settingRpc, type Day } from "../shared/rpc";
@@ -9,17 +9,18 @@ import { Agenda, Heading, Summary } from "./briefing";
 import { briefingModel } from "./briefing-model";
 import { FailureLine } from "./kit/failure-line";
 import { createMotionScope, MotionContext, useForeground, useReduceMotion } from "./kit/motion";
+import { useRpc, useSubscription } from "./kit/own-client";
 import { readWidth, space, type } from "./kit/style";
 import { Lists, shownDone, type List, type Removed, type Toggle } from "./lists";
 
 const lists: List[] = ["todo", "sched", "memo"], NOT_SAVED = "저장하지 못했습니다. 다시 눌러 주세요.", CONNECT = "https://claude.ai/settings/connectors";
 
-export function DayScreen({ theme, layout: { compact }, params }: PluginScreenProps) {
+export function DayPage({ theme, compact, list: wantedList }: { theme: PluginScreenProps["theme"]; compact: boolean; list?: string }) {
   const c = theme.colors, change = useRpc(changeRpc), setting = useRpc(settingRpc), read = useRpc(readRpc);
   const [day, setDay] = useState<Day | null>(null), take = useCallback((next: Day) => setDay(before => before && before.rev > next.rev ? before : next), []), link = useSubscription(daySubscription, {}, take);
   const [list, setList] = useState<List>("todo"), [toggles, setToggles] = useState<ReadonlyMap<string, Toggle>>(new Map()), [removed, setRemoved] = useState<Removed | null>(null), [pending, setPending] = useState(false), [failure, setFailure] = useState<string | null>(null);
   // 알림을 누르면 그 목록이 열린다.
-  useEffect(() => { const wanted = lists.find(one => one === params.list); if (wanted) setList(wanted); }, [params]);
+  useEffect(() => { const wanted = lists.find(one => one === wantedList); if (wanted) setList(wanted); }, [wantedList]);
   const [now, setNow] = useState(() => new Date().toISOString()); useEffect(() => { const timer = setInterval(() => setNow(new Date().toISOString()), 20_000); return () => clearInterval(timer); }, []);
   const [scope] = useState(createMotionScope), reduceMotion = useReduceMotion(), foreground = useForeground(); useEffect(() => scope.update({ reduceMotion, foreground, workspaceOpen: false, sheetOpen: false, activeTab: null }), [scope, reduceMotion, foreground]);
 

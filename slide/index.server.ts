@@ -19,7 +19,7 @@ export default function contribute(server: PluginServerContext) {
       const seen = new Set<Promise<void>>(), jobs: Promise<void>[] = [];
       let cursor: string | undefined;
       do {
-        const page = await paseo.agents.list({ page: { limit: 200, ...(cursor ? { cursor } : {}) } });
+        const page = await paseo.agents.list({ filter: { includeBackground: true }, page: { limit: 200, ...(cursor ? { cursor } : {}) } });
         for (const { agent } of page.entries) {
           const event = eventTurns.get(agent.id);
           if (event) { seen.add(event); continue; }

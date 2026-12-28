@@ -2,8 +2,15 @@
 import { useAgent, useAgents, usePaseo, type PluginComposerPillItemProps } from "@getpaseo/plugin/client";
 import { ComposerPill } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
+import { useEntryHandled } from "./kit/entry";
 
-export function GraphPill({ agentId, open }: Pick<PluginComposerPillItemProps, "agentId"> & { open(): void }) {
+type Props = Pick<PluginComposerPillItemProps, "agentId"> & { open(): void };
+
+export function GraphPill(props: Props) {
+  return useEntryHandled("graph") ? null : <AvailablePill {...props} />;
+}
+
+function AvailablePill({ agentId, open }: Props) {
   const paseo = usePaseo(), own = useAgent(agentId, agent => agent.metadata["ez.role"] === "secretary" ? "none" : agent.parentAgentId || agent.metadata["ez.work"] ? "some" : "ask"), called = useAgents({ where: agent => agent.parentAgentId === agentId }).length > 0, [past, setPast] = useState(false);
   // 부른 대화가 모두 보관되었을 수 있다. 하나라도 있는지만 묻는다.
   useEffect(() => { if (own !== "ask" || past) return; if (called) { setPast(true); return; } let alive = true; paseo.agents.list({ filter: { includeArchived: true, labels: { "paseo.parent-agent-id": agentId } }, page: { limit: 1 } }).then(page => { if (alive && page.entries.length) setPast(true); }, () => {}); return () => { alive = false; }; }, [paseo, agentId, own, called, past]);

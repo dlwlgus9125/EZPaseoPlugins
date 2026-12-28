@@ -297,8 +297,8 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     if (position?.draft?.active) { post({ type: "finish" }); return true; }
     if (sheet) { setSheet(null); return true; }
     if (position?.selected) { post({ type: "clear" }); return true; }
-    if (targetAgent && navigation) { navigation.openAgent({ agentId: targetAgent }); return true; }
     if (goBack(workspaceId)) return true;
+    if (targetAgent && navigation) { navigation.openAgent({ agentId: targetAgent }); return true; }
     return false;
   });
   function revert() {

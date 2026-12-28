@@ -64,7 +64,7 @@ export function projectsOf(world: World, waiting: readonly Row[]): Project[] {
 }
 
 export type RingKind = "connection-lost" | "connecting" | "no-secretary" | "attention" | "needs-check" | "working" | "idle";
-export const ringWord: Record<RingKind, string> = { "connection-lost": "연결 끊김", connecting: "연결 중", "no-secretary": "비서 없음", attention: "확인 필요", "needs-check": "점검 필요", working: "작업 중", idle: "대기" };
+export const ringWord: Record<RingKind, string> = { "connection-lost": "연결 끊김", connecting: "연결 중", "no-secretary": "비서 없음", attention: "답할 것", "needs-check": "점검 필요", working: "작업 중", idle: "대기" };
 /** 링의 상태. 위에 적은 것이 먼저다. */
 export function ringOf({ host, world, failed, noSecretary, waiting }: { host?: string; world: World | null; failed: boolean; noSecretary: boolean; waiting: number }): RingKind {
   if (host === "offline" || host === "error") return "connection-lost";

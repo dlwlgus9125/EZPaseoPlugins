@@ -8,7 +8,7 @@ import { secretaryFolder } from "./folder";
 export async function listAll(paseo: Paseo, first: object = {}): Promise<Entry[]> {
   const all: Entry[] = []; let cursor: string | undefined;
   do {
-    const page: any = await paseo.agents.list({ page: { limit: 200, ...(cursor ? { cursor } : {}) }, ...(cursor ? {} : first) } as any);
+    const page: any = await paseo.agents.list({ filter: { includeBackground: true }, page: { limit: 200, ...(cursor ? { cursor } : {}) }, ...(cursor ? {} : first) } as any);
     all.push(...page.entries); cursor = page.pageInfo?.hasMore ? page.pageInfo.nextCursor ?? undefined : undefined;
   } while (cursor);
   return all;
@@ -21,7 +21,7 @@ export const nameSpace = async (paseo: Paseo, id: string, title: string) => { co
 export async function seat(paseo: Paseo, fresh: boolean): Promise<string> {
   const entries = await listAll(paseo), last = secretaryOf(worldOf(entries)), folder = secretaryFolder();
   fs.mkdirSync(folder, { recursive: true });
-  return openSecretary({ config: paseo.config, agents: { list: async () => ({ entries }), create: async options => { const made = await paseo.agents.create(options); void nameSpace(paseo, made.id, "비서").catch(error => console.error("[이름 맞추기]", error)); return made; } } } as Parameters<typeof openSecretary>[0], folder, fresh && !!last?.lastUserAt);
+  return openSecretary({ config: paseo.config, workspaces: paseo.workspaces, agents: { list: async () => ({ entries }), create: options => paseo.agents.create(options) } }, folder, fresh && !!last?.lastUserAt);
 }
 
 const names = new Map<string, string>();

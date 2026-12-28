@@ -5,8 +5,10 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { byNumber } from "../shared/fold";
 import { clock, DOC_KINDS, type Agent } from "../shared/record";
 import { within, type Step } from "../shared/steps";
-import { lasted, modelName, spentOf, type Node } from "../shared/shape";
+import type { Node } from "../shared/shape";
 import { useGraph } from "./graph-context";
+import { colorOf, iconOf } from "./look";
+import { wordOf } from "./node";
 import { Button } from "./kit/button";
 import { DocBody } from "./kit/doc";
 import { Fold, FoldChevron } from "./kit/fold";
@@ -17,7 +19,6 @@ import { pressTarget, projectWidth, radius, readWidth, space, type } from "./kit
 import { useTimeline } from "./timeline";
 
 const mono = { fontFamily: Platform.OS === "web" ? "ui-monospace, Consolas, monospace" : "monospace", fontSize: 13, lineHeight: 20 } as const;
-const words = { waiting: "시작 예정", running: "실행 중", complete: "완료", failed: "실패", skipped: "건너뜀" } as const;
 const json = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value, null, 2);
 const PAGE = 60;
 /** 커진 글 */
@@ -76,19 +77,19 @@ function Kept({ theme, agent, node, steps }: { theme: Theme; agent: Agent; node:
 /** 완료 줄로 접힌 노드들 */
 function DoneList({ theme, nodes, onSelect }: { theme: Theme; nodes: Node[]; onSelect(id: string): void }) {
   const c = theme.colors, caption = { ...type.caption, color: c.foregroundMuted };
-  return <View testID="graph-done-list" style={{ borderRadius: radius.card, backgroundColor: c.surface1, overflow: "hidden" }}>{nodes.map((one, index) => { const spent = spentOf(one), name = [one.number, one.title].filter(Boolean).join(" "); return <Press key={one.id} accessibilityRole="button" accessibilityLabel={name} onPress={() => onSelect(one.id)} pressedColor={c.surface2} focusColor={c.foreground}
+  return <View testID="graph-done-list" style={{ borderRadius: radius.card, backgroundColor: c.surface1, overflow: "hidden" }}>{nodes.map((one, index) => { const name = [one.number, one.title].filter(Boolean).join(" "); return <Press key={one.id} accessibilityRole="button" accessibilityLabel={name} onPress={() => onSelect(one.id)} pressedColor={c.surface2} focusColor={c.foreground}
     face={{ ...pressTarget, flexDirection: "row", alignItems: "center", gap: space[12], paddingHorizontal: space[16], paddingVertical: space[12], borderTopWidth: index ? 1 : 0, borderColor: c.border }}>
-    <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text numberOfLines={1} style={{ ...type.label, color: c.foreground }}>{name}</Text><Text numberOfLines={1} style={caption}>{[one.role, one.model ? modelName(one.model) : null].filter(Boolean).join(" · ")}</Text></View>
-    <Text style={caption}>{spent ? lasted(spent) : "완료"}</Text><Icon name="ChevronRight" size={16} color={c.foregroundMuted} /></Press>; })}</View>;
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text numberOfLines={1} style={{ ...type.label, color: c.foreground }}>{name}</Text><Text numberOfLines={1} style={caption}>{[one.badge?.name ?? one.role, one.meta].filter(Boolean).join(" · ")}</Text></View>
+    <Text style={caption}>{one.status === "skipped" ? "생략" : one.spent ?? "완료"}</Text><Icon name="ChevronRight" size={16} color={c.foregroundMuted} /></Press>; })}</View>;
 }
 
 export function Detail({ theme, all, node, beside, full, holder, onSelect, onClose, onOpenAgent }: { theme: Theme; all: readonly Node[]; node: Node; /** 그림 오른쪽에 붙일 때의 폭. 0이면 화면을 덮는다 */ beside: number; full: number; /** 이 노드를 접고 있는 완료 줄 */ holder?: Node; onSelect(id: string): void; onClose(): void; onOpenAgent?(id: string): void }) {
   const c = theme.colors, { world, tab, setTab } = useGraph(), heading = useRef<View>(null), scroll = useRef<ScrollView>(null), [count, setCount] = useState(PAGE), [page, setPage] = useState<Page | null>(null);
-  const group = holder?.members && (holder.stageRow || holder.members.length > 1) ? holder : undefined, listing = group?.id === node.id, papers = node.paper, agent = listing ? undefined : world.by[node.agentId ?? ""], docs = world.docs.filter(one => one.agentId === node.agentId);
+  const group = holder?.members && holder.members.length > 1 ? holder : undefined, listing = group?.id === node.id, papers = node.paper, agent = listing ? undefined : world.by[node.agentId ?? ""], docs = world.docs.filter(one => one.agentId === node.agentId);
   const doc = papers ? docs.filter(one => one.kind === papers).at(-1) : undefined, plan = world.docs.filter(one => one.kind === "plan").at(-1), step = plan?.input.steps.find(one => one.item === node.row?.item && !all.some(other => other.id === node.under && other.kind === "work")), timeline = useTimeline(papers ? undefined : agent?.id);
   useEffect(() => { heading.current?.focus(); }, [node.id]);
   useEffect(() => { setCount(PAGE); scroll.current?.scrollTo({ y: 0, animated: false }); }, [tab]);
-  const caption = { ...type.caption, color: c.foregroundMuted }, body = { ...type.body, color: c.foreground }, name = page?.title ?? (listing ? group!.stageRow ? group!.title : `완료 ${group!.members!.length}개` : [node.number, node.assignee ?? node.role].filter(Boolean).join(" ") || node.title);
+  const caption = { ...type.caption, color: c.foregroundMuted }, body = { ...type.body, color: c.foreground }, name = page?.title ?? (listing ? `완료 ${group!.members!.length}개` : [node.number, node.badge?.name ?? node.role].filter(Boolean).join(" ") || node.title);
   const before = (node.before ?? []).flatMap(id => all.find(one => one.id === id) ?? []);
   const steps = within(timeline.steps, node.slice ?? [0, Infinity]), first = timeline.steps.find(one => one.kind === "user"), direct = node.ownerId && node.ownerId === node.agentId, whole = direct ? all.find(one => one.id === node.under)?.slice : node.slice;
   // 맨 위 대화는 처음 받은 글만, 맡은 대화는 이 일을 하던 동안 받은 글을 모두 보인다. 직접 하는 일은 그 대화가 받은 글이다.
@@ -105,11 +106,12 @@ export function Detail({ theme, all, node, beside, full, holder, onSelect, onClo
     <ScrollView ref={scroll} style={page ? { display: "none" } : undefined} contentContainerStyle={{ padding: space[16] }} scrollEventThrottle={100} onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => { if (tab === "did" && count < steps.length && contentOffset.y + layoutMeasurement.height > contentSize.height - 600) setCount(count + PAGE); }}><View style={{ width: "100%", maxWidth: readWidth, alignSelf: "center", gap: space[12] }}>
       {listing ? <DoneList theme={theme} nodes={all.filter(one => group!.members!.includes(one.id)).sort(byNumber)} onSelect={onSelect} /> : <>
         <View style={{ padding: space[16], gap: space[4], borderRadius: radius.card, backgroundColor: c.surface1 }}>
-          <Text style={caption}>{papers ? "문서" : "맡은 일"}</Text><Text style={{ ...type.heading, color: c.foreground }}>{node.title}</Text>
-          <Text style={caption}>{[papers ? null : node.word ?? words[node.status], ...(agent && !papers ? [agent.title, modelName(agent.model)] : []), ...(papers && !doc ? ["아직 없음"] : [])].filter(Boolean).join(" · ")}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{node.badge && iconOf(node.badge) ? <Icon name={iconOf(node.badge)!} size={14} color={colorOf(node.badge, c)} /> : null}<Text style={caption}>{[papers ? "문서" : "맡은 일", node.badge?.name].filter(Boolean).join(" · ")}</Text></View><Text style={{ ...type.heading, color: c.foreground }}>{node.title}</Text>
+          <Text style={caption}>{[papers ? null : wordOf(node, false), ...(papers ? [] : [agent?.title, node.meta, node.spent]), ...(papers && !doc ? ["아직 없음"] : [])].filter(Boolean).join(" · ")}</Text>
           {(node.status === "running" || node.status === "failed") && node.activity ? <Text style={node.warn ? { ...body, color: c.statusWarning } : body}>{node.activity}</Text> : null}
         </View>
-        {!!before.length && <Section theme={theme} title="앞일">{before.map(one => <Text key={one.id} style={body}>{[one.number, one.title].filter(Boolean).join(" ")}</Text>)}</Section>}
+        {node.traits && <Section theme={theme} title="적용된 지침">{node.traits.map(one => <View key={one.name} style={{ gap: 2 }}><Text style={{ ...type.label, color: c.foreground }}>{one.name}</Text>{one.about ? <Text style={caption}>{one.about}</Text> : null}</View>)}</Section>}
+        {!!before.length && <Section theme={theme} title="선행 작업">{before.map(one => <Text key={one.id} style={body}>{[one.number, one.title].filter(Boolean).join(" ")}</Text>)}</Section>}
         {papers ? doc && <><DocBody theme={theme} doc={doc} /><Section theme={theme} title="도구 호출" from={`agent.metadata["ez.docs"]`}><Raw theme={theme}>{json(doc.input)}</Raw></Section></>
           : agent ? <>
             <Segment theme={theme} compact stretch value={tab} onSelect={setTab} options={[{ value: "given", label: "받은 지시" }, { value: "did", label: "실행" }, { value: "kept", label: "기록" }]} />

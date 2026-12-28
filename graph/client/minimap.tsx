@@ -1,7 +1,7 @@
 // 작은 지도. 보이는 자리를 끌거나, 지도의 한 곳을 눌러 옮겨 간다.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, View } from "react-native";
-import type { Plot, Point, Size } from "../shared/shape";
+import { live, type Plot, type Point, type Size } from "../shared/shape";
 import { Bar, segmentsOf } from "./edges";
 import type { Theme } from "./kit/parts";
 import { pressSize } from "./kit/style";
@@ -14,6 +14,9 @@ const accessibilityMoves = [
   { name: "moveDown", label: "아래로 이동", x: 0, y: 1 },
 ];
 const accessibilityActions = accessibilityMoves.map(({ name, label }) => ({ name, label }));
+
+/** 작은 그림에서는 곡선의 굽이가 보이지 않는다. 몇 점만 남겨 가볍게 그린다. */
+const coarse = (points: readonly Point[]) => points.filter((_, index) => !(index % 6) || index === points.length - 1);
 
 export function Minimap({ graph, plot, frame, theme, camera, paintMap, move, commit, onDirection, onFocus, active }: {
   graph: Plot; plot: Size; frame: ReturnType<typeof mapFrame>; theme: Theme;
@@ -62,26 +65,21 @@ export function Minimap({ graph, plot, frame, theme, camera, paintMap, move, com
     },
     onPanResponderTerminationRequest: () => false,
   }), [active, camera, commit, frame, graph, move, plot]);
-  const lines = useMemo(() => graph.edges.filter(edge => edge.kind !== "revise")
-    .flatMap(edge => segmentsOf(edge.points.map(point => ({
+  const lines = useMemo(() => graph.lines.filter(line => !line.back)
+    .flatMap(line => segmentsOf(coarse(line.points).map(point => ({
       x: frame.x + point.x * frame.scale, y: frame.y + point.y * frame.scale,
-    })))), [frame, graph.edges]);
+    })))), [frame, graph.lines]);
   const center = worldPoint(camera.current, midpoint(plot));
   const position = (value: number, length: number) => Math.round(100 * value / length);
   // 카드의 글만 바뀌었으면 작은 그림은 다시 그리지 않는다.
   const drawing = useMemo(() => <>
-    {graph.stages?.map(band => <View key={band.id} style={{
-      position: "absolute", left: frame.x + band.x * frame.scale, top: frame.y + band.y * frame.scale,
-      width: band.width * frame.scale, height: band.height * frame.scale, borderWidth: 1, borderColor: band.status === "running" ? c.accent : c.border,
-      backgroundColor: band.folded ? c.surface2 : c.surface1,
-    }} />)}
     {lines.map((segment, index) => <Bar key={index} segment={segment} color={c.border} opacity={0.7} />)}
-    {graph.nodes.filter(node => !node.stageRow).map(node => <View key={node.id} style={{
+    {graph.nodes.map(node => <View key={node.id} style={{
       position: "absolute", left: frame.x + node.x * frame.scale, top: frame.y + node.y * frame.scale,
       width: node.width * frame.scale, height: node.height * frame.scale,
-      backgroundColor: node.status === "running" ? c.foreground : c.foregroundMuted, borderRadius: 2,
+      backgroundColor: live(node) ? c.statusSuccess : c.foregroundMuted, borderRadius: 2,
     }} />)}
-  </>, [lines, frame, c, graph.stages?.map(band => [band.id, band.x, band.y, band.width, band.height, band.status, band.folded]).join(), graph.nodes.map(node => [node.id, node.x, node.y, node.width, node.height, node.status === "running"]).join()]);
+  </>, [lines, frame, c, graph.nodes.map(node => [node.id, node.x, node.y, node.width, node.height, live(node)]).join()]);
   return <View testID="orchestration-minimap" {...jump.panHandlers} style={{
     width: frame.width, height: frame.height, borderRadius: 4, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0,
   }}>

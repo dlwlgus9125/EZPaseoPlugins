@@ -1,7 +1,6 @@
-// 첫 화면의 목록과, 같은 틀에서 연 대화의 머리줄. 목록은 그 대화로 가는 입구라 질문의 사본이나 답 단추를 두지 않는다.
-import { useState } from "react";
+// 첫 화면의 목록과 띠, 비서로 돌아가는 단추. 목록은 그 대화로 가는 입구라 질문의 사본이나 답 단추를 두지 않는다.
 import { Text, View } from "react-native";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Press } from "./kit/press";
 import { SelectionTint } from "./kit/selection";
@@ -31,29 +30,19 @@ export function List({ theme, name, title, rows, selectedId, onOpen }: { theme: 
   </View>;
 }
 
-/** 휴대폰 첫 화면에서 목록을 접어 둔 한 줄 */
-export function WaitingBar({ theme, waiting, running, open, onToggle }: { theme: Theme; waiting: number; running: number; open: boolean; onToggle(): void }) {
-  const c = theme.colors, label = [waiting ? `답을 기다리는 대화 ${waiting}건` : null, running ? `진행 중 ${running}건` : null].filter(Boolean).join(" · ");
-  return <Press testID="waiting-bar" accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }} onPress={onToggle} pressedColor={c.surface2} focusColor={c.foreground}
+/** 휴대폰 첫 화면의 한 줄. 답할 것이 있으면 결재함으로 가고, 없으면 진행 중인 목록을 편다. */
+export function WaitingBar({ theme, waiting, running, open, direct, onPress }: { theme: Theme; waiting: number; running: number; open: boolean; direct: boolean; onPress(): void }) {
+  const c = theme.colors, label = [waiting ? `답할 것 ${waiting}` : null, running ? `진행 중 ${running}` : null].filter(Boolean).join(" · ");
+  return <Press testID="waiting-bar" accessibilityRole="button" accessibilityLabel={label} accessibilityState={direct ? undefined : { expanded: open }} onPress={onPress} pressedColor={c.surface2} focusColor={c.foreground}
     face={{ ...pressTarget, flexDirection: "row", alignItems: "center", gap: space[8], paddingHorizontal: space[16], borderBottomWidth: 1, borderColor: c.border }}>
     <Text numberOfLines={1} style={{ ...type.label, flex: 1, color: c.foreground }}>{label}</Text>
-    <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}><Glyph name="chevronRight" color={c.foregroundMuted} size={18} /></View>
+    <View style={{ transform: [{ rotate: direct ? "0deg" : open ? "-90deg" : "90deg" }] }}><Glyph name="chevronRight" color={c.foregroundMuted} size={18} /></View>
   </Press>;
 }
 
-/** 같은 틀에서 연 대화의 이름, 그래프, 비서로 돌아가기, 더 보기 */
-export function ConversationBar({ theme, title, onGraph, onSecretary, onOpenWorkspace }: { theme: Theme; title: string; onGraph?(): void; onSecretary(): void; onOpenWorkspace?(): void }) {
-  const c = theme.colors, [more, setMore] = useState(false), square = { ...pressTarget, alignItems: "center", justifyContent: "center", borderRadius: radius.control } as const;
-  return <View>
-    <View testID="conversation-bar" style={{ flexDirection: "row", alignItems: "center", gap: space[8], paddingLeft: space[16], paddingRight: space[8], paddingVertical: space[4], borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
-      <Text accessibilityRole="header" numberOfLines={1} style={{ ...type.body, flex: 1, minWidth: 0, fontWeight: weight.strong, color: c.foreground }}>{title}</Text>
-      {onGraph && <Press accessibilityRole="button" accessibilityLabel="그래프" onPress={onGraph} pressedColor={c.surface2} focusColor={c.foreground} face={square}><Icon name="Workflow" size={18} color={c.foreground} /></Press>}
-      <Press accessibilityRole="button" accessibilityLabel="비서 대화" onPress={onSecretary} pressedColor={c.surface2} focusColor={c.foreground}
-        face={{ ...pressTarget, justifyContent: "center", paddingHorizontal: space[12], borderRadius: radius.pill, borderWidth: 1, borderColor: c.foregroundMuted, backgroundColor: c.surface0 }}><Text numberOfLines={1} style={{ ...type.label, color: c.foreground }}>비서 대화</Text></Press>
-      {onOpenWorkspace && <Press accessibilityRole="button" accessibilityLabel="더 보기" accessibilityState={{ expanded: more }} onPress={() => setMore(!more)} pressedColor={c.surface2} focusColor={c.foreground} face={square}><Glyph name="dots" color={c.foreground} size={22} /></Press>}
-    </View>
-    {more && onOpenWorkspace && <View style={{ alignSelf: "flex-end", marginTop: space[4], marginHorizontal: space[8], marginBottom: space[8], padding: space[4], borderRadius: radius.control, borderWidth: 1, borderColor: c.foregroundMuted, backgroundColor: c.surface0 }}>
-      <Press accessibilityRole="button" accessibilityLabel="작업 공간에서 열기" onPress={() => { setMore(false); onOpenWorkspace(); }} pressedColor={c.surface2} focusColor={c.foreground} face={{ ...pressTarget, justifyContent: "center", paddingHorizontal: space[12], borderRadius: space[8] }}><Text numberOfLines={1} style={{ ...type.label, color: c.foreground }}>작업 공간에서 열기</Text></Press>
-    </View>}
-  </View>;
+/** 허브 머리에 두는, 비서로 돌아가는 단추 */
+export function ToSecretary({ theme, onPress }: { theme: Theme; onPress(): void }) {
+  const c = theme.colors;
+  return <Press accessibilityRole="button" accessibilityLabel="비서 대화" onPress={onPress} pressedColor={c.surface2} focusColor={c.foreground}
+    face={{ ...pressTarget, justifyContent: "center", paddingHorizontal: space[12], borderRadius: radius.pill, borderWidth: 1, borderColor: c.foregroundMuted, backgroundColor: c.surface0 }}><Text numberOfLines={1} style={{ ...type.label, color: c.foreground }}>비서 대화</Text></Press>;
 }

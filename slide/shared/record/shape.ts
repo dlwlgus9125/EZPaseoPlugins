@@ -50,6 +50,6 @@ export type Answer = z.output<typeof answerSchema>;
 export const guideSchema = z.object({ from: text, id: text, name: text, rev: z.number().int(), chars: z.number().int(), sha: text, at: text, text: z.string() });
 export type Guide = z.output<typeof guideSchema>;
 export const fromSchema = z.object({ agentId: text, doc: text });
-export const traitsOnSchema = z.object({ names: z.array(text), at: text, by: text.optional() });
+export const traitsOnSchema = z.object({ names: z.array(text), /** names와 같은 차례의 설명 */ about: z.array(z.string()).optional(), at: text, by: text.optional() });
 /** 한 줄이 깨져도 나머지는 읽는다. */
 export const each = <T extends z.ZodType>(schema: T, value: unknown): z.output<T>[] => Array.isArray(value) ? value.flatMap(row => { const hit = schema.safeParse(row); return hit.success ? [hit.data] : []; }) : [];

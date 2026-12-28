@@ -1,11 +1,12 @@
 // "대화 목록"을 누르면 보이는 지난 비서 대화. 고르면 이 화면에서 이어진다.
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Loading, Modal } from "@getpaseo/plugin/client/ui";
 import { dayOf, listSeats, type SeatRow } from "../../shared/rpc";
 import { clock } from "../../shared/record";
 import { FailureLine } from "../kit/failure-line";
+import { useRpc } from "../kit/own-client";
 import { Press } from "../kit/press";
 import { pressTarget, radius, space, type } from "../kit/style";
 

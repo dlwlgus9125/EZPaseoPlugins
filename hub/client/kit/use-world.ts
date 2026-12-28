@@ -1,55 +1,140 @@
 // 복사본. 원본은 plugins/kit/use-world.ts. 고칠 때는 원본을 고치고 node plugins/sync.mjs
 // 대화 목록을 받아 World로. 플러그인 하나에 구독은 하나만 열고 여러 화면이 나눠 쓴다.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { usePaseo, type PluginClientContext } from "@getpaseo/plugin/client";
+import type { OwnedSubscription, PaseoAgentListResult, PaseoAgentUpdate } from "@getpaseo/client";
 import { worldOf, type Entry, type World } from "../../shared/record";
 
 type Paseo = PluginClientContext["paseo"];
-interface Feed { world: World | null; failed: string | null; entries: Map<string, Entry>; listeners: Set<() => void>; /** 보관된 대화까지 불러온 업무 */ runs: Set<string>; stop?(): void }
+interface Feed {
+  world: World | null; failed: string | null;
+  entries: Map<string, Entry>; archived: Map<string, Entry>;
+  listeners: Set<() => void>; runs: Set<string>; stop?(): void;
+}
 const feeds = new WeakMap<object, Feed>();
 const PAGE = 100;
+const filter = { includeBackground: true };
 
+function publish(feed: Feed) {
+  const entries = [...feed.entries.values(), ...[...feed.archived.entries()].flatMap(([id, entry]) => feed.entries.has(id) ? [] : [entry])];
+  feed.world = worldOf(entries);
+  feed.listeners.forEach(run => run());
+}
+
+function apply(entries: Map<string, Entry>, update: PaseoAgentUpdate, previous?: Entry) {
+  if (update.kind === "remove") entries.delete(update.agentId);
+  else if (update.agent) {
+    const before = entries.get(update.agent.id);
+    if (!before || Date.parse(before.agent.updatedAt) <= Date.parse(update.agent.updatedAt)) {
+      entries.set(update.agent.id, { agent: update.agent, project: update.project ?? before?.project ?? previous?.project });
+    }
+  }
+}
+
+// 목록을 다 읽기 전까지는 앞 목록을 보이고 갱신은 새 목록에 합친다.
 function open(paseo: Paseo, feed: Feed) {
-  let alive = true, timer: ReturnType<typeof setTimeout> | undefined, held: { release?(): void } | undefined;
-  const tell = () => { if (timer || !alive) return; timer = setTimeout(() => { timer = undefined; feed.world = worldOf([...feed.entries.values()]); feed.listeners.forEach(run => run()); }, 30); };
-  const off = paseo.agents.subscribe((update: any) => {
-    if (update.kind === "remove") feed.entries.delete(update.agentId); else if (update.agent) feed.entries.set(update.agent.id, { agent: update.agent, project: update.project ?? feed.entries.get(update.agent.id)?.project });
-    if (feed.world) tell();
+  let alive = true, timer: ReturnType<typeof setTimeout> | undefined, held: OwnedSubscription<PaseoAgentListResult> | undefined;
+  let unwatch: (() => void) | undefined, pending: Map<string, PaseoAgentUpdate> | null = new Map();
+  const release = (subscription: typeof held) => void subscription?.release().catch(error => console.warn("대화 목록 구독 해제", error));
+  const off = paseo.agents.subscribe(update => {
+    if (pending) {
+      pending.set(update.kind === "remove" ? update.agentId : update.agent.id, update);
+      return;
+    }
+    apply(feed.entries, update);
+    if (!timer) timer = setTimeout(() => { timer = undefined; publish(feed); }, 30);
   });
+  function close() {
+    alive = false; clearTimeout(timer); off(); unwatch?.(); release(held);
+  }
+  function fail(error: unknown, stopped = false) {
+    if (!alive) return;
+    feed.failed = error instanceof Error ? error.message : String(error);
+    if (stopped || !feed.world) { close(); feed.stop = undefined; }
+    feed.listeners.forEach(run => run());
+  }
+  async function read(first: PaseoAgentListResult, changes: Map<string, PaseoAgentUpdate>) {
+    try {
+      const seen = new Map<string, Entry>();
+      let page = first;
+      for (;;) {
+        for (const entry of page.entries) seen.set(entry.agent.id, entry);
+        const cursor = page.pageInfo?.hasMore ? page.pageInfo.nextCursor : undefined;
+        if (!cursor) break;
+        page = await paseo.agents.list({ filter, page: { limit: PAGE, cursor } });
+        if (!alive || pending !== changes) return;
+      }
+      for (const [id, update] of changes) apply(seen, update, feed.entries.get(id));
+      pending = null;
+      feed.entries = seen; feed.failed = null; publish(feed);
+    } catch (error) {
+      if (!alive || pending !== changes) return;
+      pending = null;
+      if (feed.world) { for (const update of changes.values()) apply(feed.entries, update); publish(feed); }
+      fail(error);
+    }
+  }
   void (async () => {
-    // 보관된 대화는 천 개가 넘기도 해서 읽지 않는다. 한 업무의 보관된 대화는 useWorld(run)이 따로 부른다.
-    const seen = new Map<string, Entry>(); let cursor: string | undefined;
-    do {
-      const page: any = await paseo.agents.list({ page: { limit: PAGE, ...(cursor ? { cursor } : {}) }, ...(cursor ? {} : { subscribe: {} }) } as any);
-      if (page.subscription) held = page.subscription; if (!alive) { held?.release?.(); return; } // 읽는 사이에 화면을 떠났다
-      for (const entry of page.entries) seen.set(entry.agent.id, entry);
-      cursor = page.pageInfo?.hasMore ? page.pageInfo.nextCursor ?? undefined : undefined;
-    } while (cursor && alive);
-    // 읽는 사이에 온 갱신이 더 새것이다.
-    for (const [id, entry] of seen) { const newer = feed.entries.get(id); if (!newer || Date.parse(newer.agent.updatedAt) < Date.parse(entry.agent.updatedAt)) feed.entries.set(id, entry); else if (!newer.project) newer.project = entry.project; }
-    feed.failed = null; feed.world = worldOf([...feed.entries.values()]); feed.listeners.forEach(run => run());
-  })().catch(error => { feed.failed = String(error?.message ?? error); feed.listeners.forEach(run => run()); });
-  return () => { alive = false; clearTimeout(timer); off(); held?.release?.(); };
+    const first = await paseo.agents.list({ filter, page: { limit: PAGE }, subscribe: {} });
+    if (!alive) { release(first.subscription); return; }
+    held = first.subscription;
+    const initial = pending!;
+    // SDK는 구독에 붙는 즉시 처음 쪽을 다시 알린다. 다음 스냅숏부터 다시 읽는다.
+    let firstNotice = true;
+    unwatch = held?.subscribe({
+      snapshot(page) {
+        const repeated = firstNotice && page.subscriptionId === first.subscriptionId && page.entries === first.entries;
+        firstNotice = false;
+        if (repeated) return;
+        clearTimeout(timer); timer = undefined;
+        void read(page, pending = new Map());
+      },
+      update() {}, // SDK가 agents.subscribe에도 전달한다.
+      error: error => fail(error, true),
+    });
+    if (pending === initial) await read(first, initial);
+  })().catch(error => fail(error, true));
+  return close;
 }
 
 /** 업무 하나의 보관된 대화까지 불러온다. 맡긴 대화를 보관해도 그 업무의 기록은 남아야 한다. */
 async function past(paseo: Paseo, feed: Feed, run: string) {
-  if (feed.runs.has(run)) return; feed.runs.add(run);
-  const page: any = await paseo.agents.list({ filter: { includeArchived: true, labels: { "ez.run": run } }, page: { limit: 200 } } as any);
-  for (const entry of page.entries) if (!feed.entries.has(entry.agent.id)) feed.entries.set(entry.agent.id, entry);
-  feed.world = worldOf([...feed.entries.values()]); feed.listeners.forEach(run => run());
+  const runs = feed.runs;
+  if (runs.has(run)) return; runs.add(run);
+  try {
+    const page = await paseo.agents.list({ filter: { includeArchived: true, labels: { "ez.run": run } }, page: { limit: 200 } });
+    if (feed.runs !== runs) return;
+    for (const entry of page.entries) {
+      if (entry.agent.archivedAt) feed.archived.set(entry.agent.id, entry);
+      else if (!feed.entries.has(entry.agent.id)) feed.entries.set(entry.agent.id, entry);
+    }
+    if (feed.world) publish(feed);
+  } catch (error) { runs.delete(run); throw error; }
 }
 
+function useFeed<T>(select: (feed: Feed) => T) {
+  const paseo = usePaseo();
+  let feed = feeds.get(paseo as object); if (!feed) feeds.set(paseo as object, feed = { world: null, failed: null, entries: new Map(), archived: new Map(), listeners: new Set(), runs: new Set() });
+  const mine = feed, [, update] = useState(() => select(mine));
+  useEffect(() => {
+    const changed = () => update(() => select(mine));
+    mine.listeners.add(changed); if (!mine.stop) mine.stop = open(paseo, mine); else changed();
+    return () => { mine.listeners.delete(changed); if (!mine.listeners.size) { mine.stop?.(); mine.stop = undefined; mine.world = null; mine.failed = null; mine.entries.clear(); mine.archived.clear(); mine.runs = new Set(); } };
+  }, [paseo, mine, select]);
+  return { paseo, feed };
+}
+
+/** 여러 화면이 같은 구독을 쓰고, 고른 값이 같으면 다시 그리지 않는다. */
+export function useWorldValue<T>(select: (world: World | null) => T): T {
+  const fromFeed = useCallback((feed: Feed) => select(feed.world), [select]);
+  return select(useFeed(fromFeed).feed.world);
+}
+
+const observeWorld = (feed: Feed) => [feed.world, feed.failed] as const;
 /** 아직 읽는 중이면 world가 null이다. run을 주면 그 업무의 보관된 대화도 함께 온다. */
 export function useWorld(run?: string | null): { world: World | null; failed: string | null } {
-  const paseo = usePaseo(), [, redraw] = useState(0);
-  let feed = feeds.get(paseo as object); if (!feed) feeds.set(paseo as object, feed = { world: null, failed: null, entries: new Map(), listeners: new Set(), runs: new Set() });
-  const mine = feed;
-  useEffect(() => {
-    const run = () => redraw(n => n + 1); mine.listeners.add(run); if (!mine.stop) mine.stop = open(paseo, mine); else if (mine.world) run();
-    return () => { mine.listeners.delete(run); if (!mine.listeners.size) { mine.stop?.(); mine.stop = undefined; mine.world = null; mine.entries.clear(); mine.runs.clear(); } };
-  }, [paseo, mine]);
-  const ready = !!feed.world;
-  useEffect(() => { if (run && ready) void past(paseo, mine, run).catch(error => { mine.runs.delete(run); console.warn("보관된 대화", error); }); }, [paseo, mine, run, ready]);
-  return { world: feed.world, failed: feed.failed };
+  const { paseo, feed: mine } = useFeed(observeWorld);
+  const ready = !!mine.world;
+  useEffect(() => { if (run && ready) void past(paseo, mine, run).catch(error => console.warn("보관된 대화", error)); }, [paseo, mine, run, ready]);
+  return { world: mine.world, failed: mine.failed };
 }

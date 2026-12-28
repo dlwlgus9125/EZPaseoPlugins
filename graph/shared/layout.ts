@@ -1,81 +1,32 @@
-// 배치 두 가지. 가로 정렬은 일을 왼쪽에서 오른쪽으로 세우고, 폭이 모자라면 다음 줄로 내린다. 끄면 위에서 아래로 갈래대로 펼친다.
-import { card, edgeText, padding, rowHeight, type Box, type Edge, type Graph, type Node, type Plot, type Point } from "./shape";
+// 배치 두 가지. 보통은 위에서 아래로 놓고(lines.ts), 가로 정렬은 일을 왼쪽에서 오른쪽으로 세우고 폭이 모자라면 다음 줄로 내린다.
+import { awaiting } from "./derive";
+import { layered, type Flow } from "./flow";
+import { group, hide, highest, labelWidth, leadBox, lengthOf, round, shifted, sized, weave } from "./lines";
+import { card, padding, type Belt, type Box, type Edge, type Label, type Line, type Node, type Plot, type Point, type Size } from "./shape";
 
-const tall = (node: Node) => node.members ? rowHeight : card.height, back = (edge: Edge) => edge.kind === "revise";
-const wide = (edge: Edge) => 8 + [...edgeText(edge)].reduce((size, one) => size + (one === " " ? 4 : one < "\x80" ? 10 : 14), 0);
-const group = <T, K>(all: readonly T[], key: (one: T) => K) => { const map = new Map<K, T[]>(); for (const one of all) map.set(key(one), [...map.get(key(one)) ?? [], one]); return map; };
-
-/** 앞일이 모두 끝나야 하는 순서대로 층을 매긴다. 되돌아가는 선은 세지 않는다. */
-function levels(graph: Graph) {
-  const level = new Map(graph.nodes.map(node => [node.id, 0])), ahead = graph.edges.filter(edge => !back(edge));
-  for (let turn = 0; turn < graph.nodes.length; turn++) for (const edge of ahead) level.set(edge.to, Math.max(level.get(edge.to)!, Math.min(level.get(edge.from)! + 1, graph.nodes.length - 1)));
-  return level;
-}
-/** 꺾이는 곳을 둥글게. */
-function round(points: readonly Point[], bend = 9): Point[] {
-  return points.flatMap((at, index) => {
-    const before = points[index - 1], after = points[index + 1]; if (!before || !after) return [at];
-    const a = Math.hypot(at.x - before.x, at.y - before.y), b = Math.hypot(after.x - at.x, after.y - at.y), r = Math.min(bend, a / 2, b / 2); if (r < 1) return [at];
-    const p = { x: at.x + (before.x - at.x) / a * r, y: at.y + (before.y - at.y) / a * r }, q = { x: at.x + (after.x - at.x) / b * r, y: at.y + (after.y - at.y) / b * r };
-    return [0, 0.25, 0.5, 0.75, 1].map(t => ({ x: (1 - t) ** 2 * p.x + 2 * t * (1 - t) * at.x + t * t * q.x, y: (1 - t) ** 2 * p.y + 2 * t * (1 - t) * at.y + t * t * q.y }));
-  });
-}
-const curve = (a: Point, b: Point): Point[] => Math.abs(a.x - b.x) < 1 ? [a, b] : Array.from({ length: 15 }, (_, i) => { const t = i / 14, m = (a.y + b.y) / 2, u = 1 - t; return { x: u ** 3 * a.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t ** 3 * b.x, y: u ** 3 * a.y + 3 * u * u * t * m + 3 * u * t * t * m + t ** 3 * b.y }; });
+const tall = (node: Node) => sized(node, card.width).height, back = (edge: Edge) => edge.kind === "revise";
+const wide = (edge: Edge) => edge.label ? labelWidth(edge.label) : 0;
+const levels = (flow: Flow) => layered(flow.nodes, flow.edges.filter(edge => !back(edge))).level;
 
 /** 선 이름의 자리. 카드·다른 이름·화살표를 비키고, 되도록 다른 선도 비킨다. 자리가 없으면 이름을 쓰지 않는다. */
-function finish(graph: Graph, boxes: Map<string, Box>, paths: Map<string, Point[]>): Plot {
-  // 왼쪽으로 돌린 선이 밖으로 나가면 전체를 그만큼 오른쪽으로 민다.
-  const over = padding - Math.min(...[...boxes.values()].map(box => box.x), ...[...paths.values()].flatMap(points => points.map(point => point.x)));
-  if (over > 0) { for (const box of boxes.values()) box.x += over; for (const [id, points] of paths) paths.set(id, points.map(point => ({ x: point.x + over, y: point.y }))); }
-  const hit = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+function finish(flow: Flow, boxes: Map<string, Box>, paths: Map<string, Point[]>): Omit<Plot, "awaiting"> {
+  const hit = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height, by = new Map(flow.nodes.map(node => [node.id, node]));
   const taken: Box[] = [...boxes.values()].map(box => ({ x: box.x - 3, y: box.y - 2, width: box.width + 6, height: box.height + 4 })), tips = [...paths.values()].map(points => ({ x: points.at(-1)!.x - 11, y: points.at(-1)!.y - 11, width: 22, height: 22 }));
-  const lines = [...paths].flatMap(([id, points]) => points.slice(1).map((b, i) => ({ id, x: Math.min(points[i].x, b.x), y: Math.min(points[i].y, b.y), width: Math.abs(points[i].x - b.x) + 1, height: Math.abs(points[i].y - b.y) + 1 })));
-  const edges = graph.edges.map(edge => {
-    const points = paths.get(edge.id)!, width = wide(edge), length = points.slice(1).reduce((sum, b, i) => sum + Math.hypot(b.x - points[i].x, b.y - points[i].y), 0);
-    const at = (share: number) => { let left = share * length; for (const [i, b] of points.slice(1).entries()) { const a = points[i], step = Math.hypot(b.x - a.x, b.y - a.y); if (left <= step) return { x: a.x + (b.x - a.x) * left / (step || 1), y: a.y + (b.y - a.y) * left / (step || 1) }; left -= step; } return points.at(-1)!; };
-    const spots = Array.from({ length: 33 }, (_, i) => 0.5 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.028).map(share => { const { x, y } = at(share); return { x: Math.round(x - width / 2), y: Math.round(y - 10), width, height: 20 }; }).filter(box => box.x >= 2 && !taken.some(other => hit(box, other)) && !tips.some(tip => hit(box, tip)));
-    const spot = spots.find(box => !lines.some(line => line.id !== edge.id && hit(box, line))) ?? spots[0]; if (spot) taken.push(spot);
-    return { ...edge, points, labelAt: spot ? { x: spot.x, y: spot.y } : at(0.5), labelWidth: spot ? width : 0 };
+  const parts = [...paths].flatMap(([id, points]) => points.slice(1).map((b, i) => ({ id, x: Math.min(points[i]!.x, b.x), y: Math.min(points[i]!.y, b.y), width: Math.abs(points[i]!.x - b.x) + 1, height: Math.abs(points[i]!.y - b.y) + 1 })));
+  const labels: Label[] = [], soft = (edge: Edge) => !back(edge) && by.get(edge.to)!.status === "waiting";
+  flow.edges.forEach(edge => {
+    const text = edge.label, points = paths.get(edge.id)!, width = wide(edge), length = lengthOf(points); if (!text) return;
+    const at = (share: number) => { let left = share * length; for (const [i, b] of points.slice(1).entries()) { const a = points[i]!, step = Math.hypot(b.x - a.x, b.y - a.y); if (left <= step) return { x: a.x + (b.x - a.x) * left / (step || 1), y: a.y + (b.y - a.y) * left / (step || 1) }; left -= step; } return points.at(-1)!; };
+    const spots = Array.from({ length: 33 }, (_, i) => 0.5 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.028).map(share => { const { x, y } = at(share); return { x: Math.round(x - width / 2), y: Math.round(y - 8), width, height: 16 }; }).filter(box => box.x >= 2 && !taken.some(other => hit(box, other)) && !tips.some(tip => hit(box, tip)));
+    const spot = spots.find(box => !parts.some(line => line.id !== edge.id && hit(box, line))) ?? spots[0]; if (!spot) return; taken.push(spot);
+    labels.push({ id: edge.id, text, x: spot.x, y: spot.y, width, align: "center", on: !!edge.on, soft: soft(edge) || !!edge.tentative, solid: true });
   });
-  const xs = [...[...boxes.values()].map(box => box.x + box.width), ...lines.map(line => line.x + line.width), ...edges.map(edge => edge.labelAt.x + edge.labelWidth)], ys = [...[...boxes.values()].map(box => box.y + box.height), ...lines.map(line => line.y + line.height)];
-  return { width: Math.max(...xs) + padding, height: Math.max(...ys) + padding, nodes: graph.nodes.map(node => ({ ...node, ...boxes.get(node.id)! })), edges };
-}
-
-/** 갈래대로: 먼저 할 일이 위, 함께 도는 일은 옆. 여러 층을 건너는 선은 사이 층에 자리를 하나 얻어 카드를 비켜 간다. */
-function spread(graph: Graph): Plot {
-  type Slot = { id: string; w: number; x: number; node?: Node };
-  const gap = 32, rank = 72, level = levels(graph), ahead = graph.edges.filter(edge => !back(edge));
-  const layers: Slot[][] = Array.from({ length: Math.max(...level.values()) + 1 }, () => []), links: [string, string][] = [], through = new Map<string, string[]>();
-  for (const node of graph.nodes) layers[level.get(node.id)!].push({ id: node.id, w: card.width, x: 0, node });
-  for (const edge of ahead) { const path = [edge.from]; for (let at = level.get(edge.from)! + 1; at < level.get(edge.to)!; at++) { const id = `${edge.id}@${at}`; layers[at].push({ id, w: 20, x: 0 }); path.push(id); } path.push(edge.to); through.set(edge.id, path); for (let i = 1; i < path.length; i++) links.push([path[i - 1], path[i]]); }
-  const slot = new Map(layers.flat().map(one => [one.id, one])), ups = group(links, link => link[1]), downs = group(links, link => link[0]);
-  const near = (id: string, up: boolean) => (up ? ups : downs).get(id)?.map(link => slot.get(link[up ? 0 : 1])!.x) ?? [], mean = (all: number[]) => all.length ? all.reduce((sum, x) => sum + x, 0) / all.length : undefined;
-  const settle = (layer: Slot[], want: (one: Slot) => number) => {
-    const goal = new Map(layer.map(one => [one, want(one)])); layer.sort((a, b) => goal.get(a)! - goal.get(b)!); let edge = -Infinity;
-    for (const one of layer) { one.x = Math.max(goal.get(one)!, edge + one.w / 2); edge = one.x + one.w / 2 + gap; }
-    const shift = layer.reduce((sum, one) => sum + goal.get(one)! - one.x, 0) / layer.length; for (const one of layer) one.x += shift;
-  };
-  for (const layer of layers) settle(layer, one => mean(near(one.id, true)) ?? 0);
-  const sweep = (up: boolean) => (up ? layers : [...layers].reverse()).forEach(layer => settle(layer, one => mean(near(one.id, up)) ?? one.x)); for (let turn = 0; turn < 8; turn++) sweep(turn % 2 > 0);
-  const deep = layers.map(layer => Math.max(0, ...layer.map(one => one.node ? tall(one.node) : 0))), tops: number[] = []; let y = padding as number; for (const height of deep) { tops.push(y); y += height + rank; }
-  const left = Math.min(...layers.flat().map(one => one.x - one.w / 2)) - padding; for (const one of slot.values()) one.x = Math.round(one.x - left);
-  const boxes = new Map(graph.nodes.map(node => { const at = level.get(node.id)!; return [node.id, { x: slot.get(node.id)!.x - card.width / 2, y: tops[at] + (deep[at] - tall(node)) / 2, width: card.width, height: tall(node) }]; }));
-  // 한 변에 여러 선이 닿으면 고르게 나눈다.
-  const port = (id: string, other: string, up: boolean) => { const one = slot.get(id)!, all = ((up ? ups : downs).get(id) ?? []).map(link => slot.get(link[up ? 0 : 1])!).sort((a, b) => a.x - b.x); return one.node ? one.x + (all.indexOf(slot.get(other)!) - (all.length - 1) / 2) * Math.min(30, (card.width - 60) / all.length) : one.x; };
-  const used: number[] = [], outer = Math.max(...layers.flat().map(one => one.x + one.w / 2));
-  const paths = new Map(graph.edges.map(link => {
-    const from = boxes.get(link.from)!, to = boxes.get(link.to)!;
-    if (back(link)) {
-      // 되돌아가는 선은 카드 옆으로 돌린다. 다른 카드에 닿지 않는 가장 가까운 쪽을 고른다.
-      const y1 = from.y + from.height / 2 + 18, y2 = to.y + to.height / 2 + 18, sides = [Math.max(from.x, to.x) + card.width + 18, Math.min(from.x, to.x) - 18, ...[1, 2, 3, 4].map(at => outer + at * 18)];
-      const free = (x: number) => !used.some(one => Math.abs(one - x) < 12) && ![...boxes.values()].some(box => box !== from && box !== to && (x > box.x - 6 && x < box.x + box.width + 6 && box.y < Math.max(y1, y2) && box.y + box.height > Math.min(y1, y2) || [[from, y1], [to, y2]].some(([end, y]) => { const [a, b] = [x, (end as Box).x + card.width / 2].sort((p, q) => p - q); return box.x < b && box.x + box.width > a && box.y < (y as number) && box.y + box.height > (y as number); })));
-      const x = sides.find(free) ?? sides.at(-1)!; used.push(x); const at = (box: Box) => x > box.x ? box.x + box.width : box.x;
-      return [link.id, round([{ x: at(from), y: y1 }, { x, y: y1 }, { x, y: y2 }, { x: at(to), y: y2 }])];
-    }
-    const path = through.get(link.id)!, first = level.get(link.from)!;
-    return [link.id, path.slice(1).flatMap((id, i) => curve({ x: port(path[i], id, false), y: i ? tops[first + i] + deep[first + i] : from.y + from.height }, { x: port(id, path[i], true), y: id === link.to ? to.y - 14 : tops[first + i + 1] })).concat({ x: port(link.to, path.at(-2)!, true), y: to.y }).filter((at, i, all) => !i || at.x !== all[i - 1].x || at.y !== all[i - 1].y)];
-  }));
-  return finish(graph, boxes, paths);
+  const lines = flow.edges.map((edge): Line => { const points = paths.get(edge.id)!, end = points.at(-1)!, last = points.findLast(at => at.x !== end.x || at.y !== end.y) ?? end; return { id: edge.id, points, back: back(edge), tentative: edge.tentative, on: !!edge.on, soft: soft(edge), tip: { ...end, angle: Math.atan2(end.y - last.y, end.x - last.x) * 180 / Math.PI } }; });
+  // 한 일로 모이는 선의 원은 함께 닿는다. 가까운 쪽이 카드 밑에서 그만큼 기다린다.
+  const under = (points: Point[]) => { const a = points[0]!, b = points.at(-1)!, way = Math.sign(points[1]!.x - a.x) || 1, into = Math.sign(b.x - points.at(-2)!.x) || 1; return [{ x: a.x - way * hide, y: a.y }, ...points, { x: b.x + into * hide, y: b.y }]; };
+  const belts = [...group(flow.edges.filter(edge => edge.on), edge => back(edge) ? edge.id : edge.to)].map(([id, all]): Belt => { const ways = all.map(edge => under(paths.get(edge.id)!)), total = Math.max(...ways.map(lengthOf)); return { id, total, dots: ways.map(points => ({ points, wait: total - lengthOf(points) })) }; });
+  const xs = [...[...boxes.values()].map(box => box.x + box.width), ...parts.map(line => line.x + line.width), ...labels.map(label => label.x + label.width)], ys = [...[...boxes.values()].map(box => box.y + box.height), ...parts.map(line => line.y + line.height)];
+  return { width: highest(xs, 0) + padding, height: highest(ys, 0) + padding, nodes: flow.nodes.map(node => ({ ...node, ...sized(node, card.width), ...boxes.get(node.id)! })), lines, labels, belts };
 }
 
 /** 나란한 길의 순서와 자리. a와 b는 길 양 끝에서 앞쪽(왼쪽·위)과 뒤쪽(오른쪽·아래)으로 붙는 가지의 위치다. */
@@ -90,7 +41,7 @@ function lanes(runs: Run[], tail = false) {
 }
 
 /** 가로로: 층 하나가 세로 칸 하나다. 선은 오른쪽으로 나가 왼쪽으로 들어간다. */
-function align(graph: Graph, columns: number): Plot {
+function align(graph: Flow, columns: number): Omit<Plot, "awaiting"> {
   const stack = 24, laneX = 12, laneY = 22, level = levels(graph), sorted = [...group(graph.nodes, node => level.get(node.id)!)].sort((a, b) => a[0] - b[0]).map(one => one[1]), index = new Map<string, number>();
   for (const layer of sorted) { const want = new Map(layer.map((node, at) => { const all = graph.edges.filter(edge => edge.to === node.id && !back(edge)).map(edge => index.get(edge.from) ?? 0); return [node, all.length ? all.reduce((sum, one) => sum + one, 0) / all.length + at * 0.001 : at * 0.001]; })); layer.sort((a, b) => want.get(a)! - want.get(b)!).forEach((node, at) => index.set(node.id, at)); }
   const bands = Math.ceil(sorted.length / columns), wideColumns = Math.min(columns, sorted.length), cell = new Map(sorted.flatMap((layer, at) => layer.map((node, order) => [node.id, { band: Math.floor(at / columns), column: at % columns, order }])));
@@ -111,7 +62,8 @@ function align(graph: Graph, columns: number): Plot {
     return all.sort((a, b) => key(a) - key(b));
   };
   const ports = new Map(graph.nodes.flatMap(node => [false, true].map(right => [`${node.id}:${right}`, side(node.id, right)] as const)));
-  const port = (edge: Edge, id: string, right: boolean) => { const all = ports.get(`${id}:${right}`)!, box = boxes.get(id)!; return box.y + box.height / 2 + (all.indexOf(edge) - (all.length - 1) / 2) * Math.min(22, (box.height - 16) / all.length); };
+  // 앞에서 들어오는 선은 한 점으로 모인다. 되돌아가는 선은 따로 닿는다.
+  const port = (edge: Edge, id: string, right: boolean) => { const slot = (one: Edge) => right || back(one) ? one.id : "into", all = [...new Set(ports.get(`${id}:${right}`)!.map(slot))], box = boxes.get(id)!; return box.y + box.height / 2 + (all.indexOf(slot(edge)) - (all.length - 1) / 2) * Math.min(22, (box.height - 16) / all.length); };
   // 세로 길: 칸 사이마다. 지나는 줄이 달라도 칸의 자리가 같으므로 한 길을 나눠 쓴다.
   const upright: Run[][] = Array.from({ length: wideColumns + 1 }, () => []), middle = (at: number) => hallTop[at] + hallSize(at) / 2, straight = new Set<Edge>();
   const run = (gap: number, edge: Edge, before: number[], after: number[], ends: number[]) => upright[gap].push({ edge, before, after, lo: Math.min(...ends), hi: Math.max(...ends) });
@@ -147,18 +99,13 @@ function align(graph: Graph, columns: number): Plot {
   return finish(graph, boxes, paths);
 }
 
-const made = new Map<string, Plot>();
-/** 같은 그래프는 다시 셈하지 않는다. 시각이 흘러도 노드와 선이 같으면 자리가 그대로다. */
-export function arrange(graph: Graph, aligned: boolean, width: number): Plot {
-  if (!graph.nodes.length) return { width: 48, height: 48, nodes: [], edges: [] };
-  const key = JSON.stringify([aligned && width, graph.nodes.map(node => [node.id, !!node.members]), graph.edges.map(edge => [edge.id, edge.from, edge.to, edgeText(edge)])]);
-  let view = made.get(key);
-  if (!view) {
-    if (!aligned) view = spread(graph);
-    else for (let columns = Math.max(1, Math.min(Math.max(...levels(graph).values()) + 1, Math.floor(width / card.width))); ; columns--) { view = align(graph, columns); if (view.width <= width || columns === 1) break; }
-    if (made.size > 40) made.delete(made.keys().next().value!);
-    made.set(key, view);
-  }
-  const box = new Map(view.nodes.map(({ id, x, y, width, height }) => [id, { x, y, width, height }])), line = new Map(view.edges.map(({ id, points, labelAt, labelWidth }) => [id, { points, labelAt, labelWidth }]));
-  return { ...view, nodes: graph.nodes.map(node => ({ ...node, ...box.get(node.id)! })), edges: graph.edges.map(edge => ({ ...edge, ...line.get(edge.id)! })) };
+/** 가로로 세운 그림. 맨 위 대화의 카드는 그 위에 따로 놓는다. */
+function across(flow: Flow, size: Size): Plot {
+  const lead = leadBox(flow.lead, size.width), under = lead.y + lead.height + 8; if (!flow.nodes.length) return { nodes: [lead], lines: [], labels: [], belts: [], awaiting: [], width: size.width, height: under + 8 };
+  // 선 이름은 받는 일마다 한 번만 적는다.
+  const named = new Set<string>(), once = { ...flow, edges: flow.edges.map(edge => { if (back(edge) || !edge.label) return edge; const again = named.has(edge.to); named.add(edge.to); return again ? { ...edge, label: undefined } : edge; }) };
+  let columns = Math.max(1, Math.min(Math.max(...levels(flow).values()) + 1, Math.floor(size.width / card.width))), plot = align(once, columns); while (plot.width > size.width && columns > 1) plot = align(once, --columns);
+  const width = Math.max(size.width, plot.width), moved = shifted(plot, Math.round((width - plot.width) / 2), under);
+  return { ...moved, nodes: [lead, ...moved.nodes], awaiting: [...awaiting(flow)], width, height: plot.height + under };
 }
+export const arrange = (flow: Flow, horizontal: boolean, size: Size): Plot => horizontal ? across(flow, size) : weave(flow, size);

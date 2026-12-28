@@ -6,7 +6,7 @@ import type { Theme } from "./kit/parts";
 import { Press } from "./kit/press";
 import { pressTarget, radius, space, type } from "./kit/style";
 
-const toggles = [["dim", "완료 흐리게"], ["fold", "완료 접기"], ["horizontal", "가로 정렬"]] as const;
+const toggles = [["dim", "완료 흐리게"], ["folded", "완료 접기"], ["horizontal", "가로 정렬"]] as const;
 
 export function ViewToggles({ theme, view, nodes, onChange }: { theme: Theme; view: GraphView; nodes: readonly Node[]; onChange(view: GraphView): void }) {
   const c = theme.colors;

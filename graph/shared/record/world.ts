@@ -5,7 +5,7 @@ import { answerKey, answerSchema, docSchema, each, fromSchema, guideSchema, ROLE
 /** agents.list의 한 줄에서 쓰는 칸만 */
 export interface Entry {
   agent: {
-    id: string; title?: string | null; provider: string; model?: string | null; status: string; cwd: string; workspaceId?: string | null; background?: boolean;
+    id: string; title?: string | null; provider: string; model?: string | null; thinkingOptionId?: string | null; effectiveThinkingOptionId?: string | null; status: string; cwd: string; workspaceId?: string | null; background?: boolean;
     createdAt: string; updatedAt: string; lastUserMessageAt?: string | null; archivedAt?: string | null;
     labels?: Record<string, string> | null; metadata?: Record<string, unknown> | null; pendingPermissions?: Pending[] | null;
   };
@@ -14,10 +14,10 @@ export interface Entry {
 export interface Pending { id: string; kind: string; name?: string; title?: string; description?: string; input?: Record<string, unknown>; detail?: unknown }
 
 export interface Agent {
-  id: string; title: string; provider: string; model: string; cwd: string; workspaceId: string | null; project: string; projectKey: string;
+  id: string; title: string; provider: string; model: string; /** 고른 노력도의 id. 고르지 않았거나 없는 모델이면 비어 있다 */ effort: string; cwd: string; workspaceId: string | null; project: string; projectKey: string;
   parent: string | null; role: Role | null; run: string | null; item: string | null; from: { agentId: string; doc: string } | null;
   running: boolean; archived: boolean; startedAt: number; updatedAt: number; lastUserAt: number;
-  work?: Work; guides: Guide[]; traits: string[]; traitsOn?: { names: string[]; at: string; by?: string }; pending: Pending[];
+  work?: Work; guides: Guide[]; traits: string[]; traitsOn?: { names: string[]; about?: string[]; at: string; by?: string }; pending: Pending[];
 }
 export type Doc = StoredDoc & { agentId: string; answer?: Answer; answeredAt?: number; /** 단추가 아니라 대화에서 말로 답했거나 새 판이 나와 닫힘 */ said?: boolean; /** 비서가 넘긴 일은 확인이 두 번이다 */ turn?: "1/2" | "2/2" };
 export interface World { t: number; agents: Agent[]; by: Record<string, Agent>; docs: Doc[]; open: Doc[] }
@@ -30,7 +30,7 @@ export function readAgent({ agent, project }: Entry): Agent {
   const labels = agent.labels ?? {}, meta = agent.metadata ?? {}, role = (meta["ez.role"] ?? labels["ez.role"]) as Role, work = one(workSchema.safeParse(meta["ez.work"]));
   const folder = agent.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? agent.cwd, traits = meta["ez.traits"];
   return {
-    id: agent.id, title: agent.title || work?.title || "제목 없는 대화", provider: agent.provider.split("/")[0]!, model: agent.model ?? "", cwd: agent.cwd, workspaceId: agent.workspaceId ?? null,
+    id: agent.id, title: agent.title || work?.title || "제목 없는 대화", provider: agent.provider.split("/")[0]!, model: agent.model ?? "", effort: agent.effectiveThinkingOptionId ?? agent.thinkingOptionId ?? "", cwd: agent.cwd, workspaceId: agent.workspaceId ?? null,
     project: project?.projectName ?? folder, projectKey: project?.projectKey ?? agent.cwd, parent: labels[PARENT] ?? null, role: ROLES.includes(role) ? role : null,
     run: (meta["ez.run"] as string) ?? labels["ez.run"] ?? work?.run ?? null, item: work?.item ?? labels["ez.item"] ?? null, from: one(fromSchema.safeParse(meta["ez.from"])) ?? null,
     running: !agent.archivedAt && (agent.status === "running" || agent.status === "initializing"), archived: !!agent.archivedAt, startedAt: time(agent.createdAt), updatedAt: time(agent.updatedAt), lastUserAt: time(agent.lastUserMessageAt),

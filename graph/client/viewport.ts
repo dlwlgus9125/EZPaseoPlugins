@@ -1,8 +1,11 @@
 // 그림을 옮기고 키우는 셈과, 작은 지도의 자리.
+import { isNarrow } from "../shared/lines";
 import type { Box, Point, Size } from "../shared/shape";
 import { pressSize, space } from "./kit/style";
 
 export const mapDockPadding = 2 * space[8] + 1;
+/** 작은 지도를 옆에 붙일 만큼 넓은가. 휴대폰에서는 아래의 단추로 연다. */
+export const hasSideMap = (body: Size) => !isNarrow(body.width) && body.height >= 360;
 
 export interface Camera extends Point { scale: number }
 export const maxScale = 2;
@@ -36,10 +39,11 @@ function offset(value: number, plot: number, world: number) {
   return world <= plot ? (plot - world) / 2 : clamp(value, plot - world, 0);
 }
 
+/** 그림이 화면보다 작으면 가로로는 가운데에, 세로로는 위에 붙인다. */
 export function boundCamera(camera: Camera, plot: Size, world: Size): Camera {
   return {
     x: offset(camera.x, plot.width, world.width * camera.scale),
-    y: offset(camera.y, plot.height, world.height * camera.scale),
+    y: world.height * camera.scale <= plot.height ? 0 : offset(camera.y, plot.height, world.height * camera.scale),
     scale: camera.scale,
   };
 }

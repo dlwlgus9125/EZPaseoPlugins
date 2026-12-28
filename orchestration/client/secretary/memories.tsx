@@ -1,13 +1,14 @@
 // 비서가 기억하는 것의 목록. 한 줄을 누르면 고치거나 지운다. 지운 직후에는 되돌릴 수 있다.
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { dayOf, folderName, howName, MEMORY_MAX, writeMemory, type Memory } from "../../shared/rpc";
 import { Button } from "../kit/button";
 import { Field } from "../kit/field";
 import { FoldChevron } from "../kit/fold";
 import { dismissKeyboard } from "../kit/keyboard";
+import { useRpc } from "../kit/own-client";
 import { Press } from "../kit/press";
 import { pressTarget, radius, readWidth, space, type } from "../kit/style";
 

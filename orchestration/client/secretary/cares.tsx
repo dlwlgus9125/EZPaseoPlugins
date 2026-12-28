@@ -1,12 +1,13 @@
 // 비서가 챙기는 일. 한 줄을 열어 자세히 보고 그만 챙길 수 있다.
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { dropCare, type CareRow } from "../../shared/rpc";
 import { Button } from "../kit/button";
 import { FoldChevron } from "../kit/fold";
 import { dismissKeyboard } from "../kit/keyboard";
+import { useRpc } from "../kit/own-client";
 import { Press } from "../kit/press";
 import { pressTarget, readWidth, space, type } from "../kit/style";
 

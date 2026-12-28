@@ -12,11 +12,11 @@ export function Heading({ theme, compact, model: m, pending, failure, onRead, on
   return <View style={{ gap: space[8] }}>
     <Text style={{ ...type.caption, color: c.foregroundMuted }}>{m.date}</Text>
     <Text accessibilityRole="header" style={{ ...type.title, color: c.foreground }}>{m.headline}</Text>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[8] }}>
+    {m.session !== "not-made" && <View style={{ flexDirection: "row", alignItems: "center", gap: space[8] }}>
       {m.session === "running" ? <Icon name="Play" size={16} color={c.foreground} />
         : <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: bad ? c.statusDanger : m.session === "done" ? c.statusSuccess : c.foregroundMuted }} />}
       <Text style={{ ...type.caption, color: c.foreground }}>{m.sessionLabel}</Text>
-    </View>
+    </View>}
     {(m.retry || m.readNow) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[8] }}>
       <Button theme={theme} compact={compact} variant={m.retry || m.enable ? "primary" : "secondary"} label={m.retry ? "다시 읽기" : "지금 읽기"} disabled={pending} onPress={onRead} motion />
       {m.enable && <Button theme={theme} compact={compact} label="매일 아침 받기" disabled={pending} onPress={onEnable} motion />}

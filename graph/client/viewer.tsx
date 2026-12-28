@@ -2,10 +2,9 @@
 import { useActionHandler, useActionScope } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, PanResponder, Platform, Pressable, ScrollView, Text, View, type GestureResponderEvent } from "react-native";
-import { awaiting, flowing } from "../shared/derive";
-import type { GraphView, Node, PlacedNode, Plot, Point, Size } from "../shared/shape";
+import { live, type GraphView, type Node, type PlacedNode, type Plot, type Point, type Size } from "../shared/shape";
 import { Detail } from "./detail";
-import { Edges, Legend } from "./edges";
+import { Belts, Labels, Lines } from "./edges";
 import { Button } from "./kit/button";
 import { useBack } from "./kit/back";
 import { hasPaseoExport } from "./kit/host-exports";
@@ -13,10 +12,10 @@ import { useForeground, useReduceMotion } from "./kit/motion";
 import type { Theme } from "./kit/parts";
 import { pressTarget, radius, space, type } from "./kit/style";
 import { Minimap } from "./minimap";
-import { NodeCard, nodeLabel } from "./node";
-import { StageBand } from "./stage";
+import { NodeCard, nodeLabel, type Hint } from "./node";
+import { Tip } from "./tip";
 import { ViewToggles, ZoomTools } from "./tools";
-import { anchorCamera, boundCamera, fitScale, mapFrame, maxScale, midpoint, minScale, nodeTarget, revealBox, targetsOverlap, worldPoint, type Camera } from "./viewport";
+import { anchorCamera, boundCamera, fitScale, hasSideMap, mapFrame, maxScale, midpoint, minScale, nodeTarget, revealBox, targetsOverlap, worldPoint, type Camera } from "./viewport";
 import { byPointer } from "./web";
 
 /** 배치를 바꿔 다시 그려도 남는 것: 보던 자리와 고른 노드 */
@@ -40,11 +39,11 @@ function nextNode(nodes: readonly PlacedNode[], from: PlacedNode, direction: Poi
   return best;
 }
 function pinchOf(event: GestureResponderEvent | null, origin: Point) { const [a, b] = event?.nativeEvent.touches ?? []; return a && b ? { point: { x: (a.pageX + b.pageX) / 2 - origin.x, y: (a.pageY + b.pageY) / 2 - origin.y }, distance: Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) || 1 } : undefined; }
-/** 지금 하는 노드의 표시가 천천히 깜빡인다. */
-function usePulse(active: boolean) {
-  const opacity = useRef(new Animated.Value(1)).current;
-  useEffect(() => { if (!active) { opacity.setValue(1); return; } const run = Animated.loop(Animated.sequence([0.35, 1].map(toValue => Animated.timing(opacity, { toValue, duration: 700, useNativeDriver: false })))); run.start(); return () => run.stop(); }, [active, opacity]);
-  return opacity;
+/** 일하는 카드가 함께 천천히 밝아졌다 어두워진다. */
+function useGlow(active: boolean) {
+  const glow = useRef(new Animated.Value(0)).current;
+  useEffect(() => { if (!active) return; const run = Animated.loop(Animated.sequence([1, 0].map(toValue => Animated.timing(glow, { toValue, duration: 1400, useNativeDriver: false })))); run.start(); return () => run.stop(); }, [active, glow]);
+  return glow;
 }
 
 /** all: 접기 전의 노드. 완료 줄을 눌렀을 때와 "완료 n/m"에 쓴다. */
@@ -59,12 +58,10 @@ export function Viewer({ plot: graph, all, theme, seen, view, onView, onBack, on
   // 고른 노드가 접혀 있으면 그것을 접고 있는 완료 줄이 대신 켜진다.
   const holder = graph.nodes.find(node => node.id === selectedId || node.members?.includes(selectedId ?? "")), selected = holder && (all.find(node => node.id === selectedId) ?? holder);
   const targets = useMemo(() => graph.nodes.map(node => nodeTarget(node, scale, graph)), [graph, scale]), overlap = useMemo(() => targetsOverlap(targets), [targets]);
-  const beside = outer >= 900, detailWidth = Math.min(560, Math.round(outer * 0.46)), hidden = (!!selected && !beside) || listOpen, foreground = useForeground(), still = useReduceMotion(), moving = foreground && !hidden && !still;
-  const active = useMemo(() => graph.flowing ? new Set(graph.flowing) : flowing(graph), [graph]), asked = useMemo(() => graph.awaiting ? new Set(graph.awaiting) : awaiting(graph), [graph]);
-  const live = (node: Node) => node.status === "running" && (!graph.stages || !node.still);
-  const current = graph.nodes.find(node => node.kind === "work" && live(node)) ?? graph.nodes.find(live), pulse = usePulse(!!current && moving);
-  const roomy = body.width >= 440 && body.height >= 360, extent = graph.stages ? scale : 1;
-  const dock = !(selected && beside) && !!body.width && !!body.height && (body.width + 1 < graph.width * extent || body.height + 1 < graph.height * extent);
+  const beside = outer >= 900, detailWidth = Math.min(560, Math.round(outer * 0.46)), hidden = (!!selected && !beside) || listOpen, foreground = useForeground(), still = useReduceMotion(), moving = foreground && !hidden && !still && outer > 0; // 다른 탭을 보는 동안에는 폭이 0이다
+  const asked = useMemo(() => new Set(graph.awaiting), [graph]), glow = useGlow(moving && graph.nodes.some(live)), [hint, setHint] = useState<Hint | null>(null);
+  const roomy = hasSideMap(body);
+  const dock = !(selected && beside) && !!body.width && !!body.height && (body.width + 1 < graph.width * scale || body.height + 1 < graph.height * scale);
   const mapOpen = dock && (mapWanted ?? roomy), frame = useMemo(() => mapFrame(body, graph, roomy), [body, graph.width, graph.height, roomy]);
 
   const move = useMemo(() => (next: Camera) => {
@@ -78,6 +75,7 @@ export function Viewer({ plot: graph, all, theme, seen, view, onView, onBack, on
   useEffect(() => { if (!mapOpen) setMapFocused(false); }, [mapOpen]);
 
   const measure = () => field.current?.measure?.((_x, _y, _width, _height, x, y) => { origin.current = { x, y }; });
+  const showHint = (next: Hint | null) => { if (next) measure(); setHint(next); };
   // 웹에서는 카드 위에서 끌어도 놓을 때 누름이 따라온다. 끌고 난 바로 뒤의 누름은 노드를 열지 않는다.
   const draggedAt = useRef(0), start = useRef({ camera: camera.current, dx: 0, dy: 0, pinch: pinchOf(null, origin.current) });
   // 휴대폰 앱은 화면을 옆으로 밀면 메뉴나 사이드 패널을 연다. 움직인 뒤에 잡으면 앱이 먼저 가져가므로, 그림이 옆으로 넘칠 때는 닿는 순간 잡는다. 그때는 노드가 누름을 받지 못하니 뗀 자리로 연다.
@@ -125,11 +123,13 @@ export function Viewer({ plot: graph, all, theme, seen, view, onView, onBack, on
     <View testID="orchestration-body" onLayout={({ nativeEvent: { layout } }) => setBody(before => before.width === layout.width && before.height === layout.height ? before : { width: layout.width, height: layout.height })} style={{ flex: 1, flexDirection: roomy ? "row" : "column" }}>
       <View ref={field} collapsable={false} testID="hub-orchestration-viewer" {...(hidden ? {} : pan.panHandlers)} onLayout={({ nativeEvent: { layout } }) => resize({ width: layout.width, height: layout.height })} style={{ flex: 1, overflow: "hidden", backgroundColor: c.surface0 }}>
         <Animated.View testID="orchestration-world" pointerEvents={hidden ? "none" : "box-none"} {...covered} style={{ position: "absolute", width: graph.width, height: graph.height, transformOrigin: "top left", transform: [{ translateX: animated.x }, { translateY: animated.y }, { scale: animated.scale }] }}>
-          {graph.stages?.map(band => <StageBand key={band.id} band={band} theme={theme} dim={view.dim} />)}
-          <Edges theme={theme} edges={graph.edges} active={active} moving={moving} />
-          {graph.nodes.map((node, index) => <NodeCard key={node.id} node={node} theme={theme} staged={!!graph.stages} target={overlap ? node : targets[index]!} control={controlOf(node.id)} focused={!selected && node.id === focusedId} selected={node.id === holder?.id} pulse={moving && node.id === current?.id ? pulse : undefined} dimmed={view.dim} asked={asked.has(node.id)}
+          <Lines theme={theme} lines={graph.lines} />
+          {moving && <Belts theme={theme} belts={graph.belts} />}
+          {graph.nodes.map((node, index) => <NodeCard key={node.id} node={node} theme={theme} target={overlap ? node : targets[index]!} control={controlOf(node.id)} focused={!selected && node.id === focusedId} selected={node.id === holder?.id} glow={moving && live(node) ? glow : undefined} dimmed={view.dim} asked={asked.has(node.id)} onHint={showHint}
             onFocus={event => { setFocusedId(node.id); if (!byPointer(event)) latest.current.reveal(node); }} onBlur={() => setFocusedId(before => before === node.id ? null : before)} onOpen={openable ? () => { if (Date.now() - draggedAt.current > 100) latest.current.select(node.id); } : undefined} />)}
+          <Labels theme={theme} labels={graph.labels} />
         </Animated.View>
+        {hint && !hidden && <Tip key={hint.node.id} hint={hint} theme={theme} origin={origin.current} field={viewport.current} />}
         {narrow && toolsOpen && !selected && <View style={{ position: "absolute", top: space[8], right: space[8], left: space[8], gap: space[4], padding: space[8], borderRadius: radius.control, backgroundColor: c.surface1 }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>
             <Button {...button} label="−" accessibilityLabel="축소" disabled={smallest} onPress={() => zoomTo(scale / 1.25)} /><Button {...button} label="+" accessibilityLabel="확대" disabled={biggest} onPress={() => zoomTo(scale * 1.25)} /><Button {...button} label="100%" accessibilityLabel="배율 100%로 복원" onPress={() => zoomTo(1)} /></View>
@@ -141,7 +141,6 @@ export function Viewer({ plot: graph, all, theme, seen, view, onView, onBack, on
         {mapOpen && <Minimap graph={graph} plot={size} frame={frame} theme={theme} camera={camera} paintMap={paintMap} move={next => { took(); move(next); }} commit={commit} onDirection={moveMap} onFocus={setMapFocused} active={foreground} />}
       </View>}
     </View>
-    {!graph.stages && !!graph.edges.length && <Legend theme={theme} hidden={hidden} />}
     {(overlap || listOpen) && <Text {...covered} style={{ ...type.caption, color: c.foregroundMuted, padding: space[8], opacity: hidden ? 0 : 1 }}>노드를 선택하려면 목록을 열거나 그래프를 확대하십시오.</Text>}
     {listOpen && <View accessibilityElementsHidden={!!selected} importantForAccessibility={selected ? "no-hide-descendants" : "auto"} pointerEvents={selected ? "none" : "auto"} style={{ position: "absolute", inset: 0, padding: space[16], backgroundColor: c.surface0 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}><View ref={listTitle} focusable accessibilityRole="header" accessibilityLabel="노드 목록 제목"><Text style={{ ...type.heading, color: c.foreground }}>노드 목록</Text></View><Button {...button} label="그래프 보기" onPress={closeList} /></View>

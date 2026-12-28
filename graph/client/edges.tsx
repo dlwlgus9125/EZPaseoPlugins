@@ -1,7 +1,7 @@
-// 선, 화살표, 선을 따라가는 원, 아래의 선 이름.
+// 선, 화살표, 선에 적는 하는 일, 일이 흐르는 선을 따라가는 원.
 import { memo, useEffect, useMemo, useRef } from "react";
 import { Animated, Text, View } from "react-native";
-import { edgeText, type EdgeKind, type PlacedEdge, type Point } from "../shared/shape";
+import type { Belt, Label, Line, Point } from "../shared/shape";
 import type { Theme } from "./kit/parts";
 import { type } from "./kit/style";
 
@@ -18,68 +18,48 @@ export function segmentsOf(points: readonly Point[], dash?: [number, number]): S
   });
   return all;
 }
-export const Bar = ({ segment, color, opacity, width = 2 }: { segment: Segment; color: string; opacity: number; width?: number }) => <View pointerEvents="none" style={{ position: "absolute", left: segment.x - segment.length / 2, top: segment.y - width / 2, width: segment.length, height: width, backgroundColor: color, opacity, transform: [{ rotate: `${segment.angle}deg` }] }} />;
-
-const colorOf = (kind: EdgeKind, c: Theme["colors"]) => kind === "revise" ? c.statusWarning : c.foregroundMuted, dashOf = (kind: EdgeKind): [number, number] | undefined => kind === "revise" ? [6, 4] : undefined, rest = 0.78;
-
-function Tip({ tip, angle, color, background, opacity, back = 0, active, testID }: { tip: Point; angle: number; color: string; background: string; opacity: number; back?: number; active: boolean; testID?: string }) {
-  const length = active ? 12 : 10, half = active ? 7 : 5, radians = angle * Math.PI / 180, x = tip.x - Math.cos(radians) * back, y = tip.y - Math.sin(radians) * back;
-  return <View testID={testID} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ position: "absolute", left: x - length, top: y - half, width: length, height: half * 2, opacity, transform: [{ translateX: length / 2 }, { rotate: `${angle}deg` }, { translateX: -length / 2 }] }}>
-    <View style={{ width: 0, height: 0, borderTopWidth: half, borderBottomWidth: half, borderLeftWidth: length, borderTopColor: background, borderBottomColor: background, borderLeftColor: color }} />
-  </View>;
+/** 자리는 left와 top이 아니라 transform으로 옮긴다. 브라우저는 left와 top을 화소에 맞춰 반올림해, 짧은 막대를 이은 곡선이 울퉁불퉁해진다. join: 이어지는 막대끼리 겹쳐 꺾인 곳에 틈이 없게 한다. */
+export function Bar({ segment, color, opacity = 1, width = 2, join = false }: { segment: Segment; color: string; opacity?: number; width?: number; join?: boolean }) {
+  const length = join ? Math.ceil(segment.length + 1) : segment.length;
+  return <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: length, height: width, backgroundColor: color, opacity, transform: [{ translateX: segment.x - length / 2 }, { translateY: segment.y - width / 2 }, { rotate: `${segment.angle}deg` }] }} />;
 }
 
-/** many: 일이 흐르는 선이 이보다 많으면 선마다 원을 하나만 두고 반짝임도 줄인다. 원은 매 프레임 자바스크립트가 옮기므로 많으면 끌기가 끊긴다. */
-const dots = { size: 8, speed: 60, gap: 48, max: 3, many: 8 };
-/** 원 하나가 offset만큼 앞에서 출발해 끝에 닿으면 처음으로 돌아가는 길 */
-function trackOf(stops: { at: number; x: number; y: number }[], length: number, offset: number) {
-  const point = (at: number) => { const next = stops.findIndex(stop => stop.at >= at); if (next <= 0) return stops[Math.max(0, next)]!; const a = stops[next - 1]!, b = stops[next]!, k = (at - a.at) / (b.at - a.at); return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }; };
-  const wrap = length - offset, keys = [{ t: 0, ...point(offset) }, ...stops.filter(stop => stop.at > offset).map(({ at, x, y }) => ({ t: at - offset, x, y })),
-    ...(offset > 0 ? [{ t: wrap + 0.001, x: stops[0]!.x, y: stops[0]!.y }, ...stops.filter(stop => stop.at > 0 && stop.at < offset).map(({ at, x, y }) => ({ t: at + wrap, x, y })), { t: length, ...point(offset) }] : [])];
-  return { inputRange: keys.map(key => key.t), x: keys.map(key => key.x), y: keys.map(key => key.y) };
-}
-/** 선을 따라 도는 원. 되풀이하는 움직임은 useNativeDriver: false여야 PC와 웹에서 멈추지 않는다. */
-function Dots({ points, color, edgeId, many, shine }: { points: readonly Point[]; color: string; edgeId: string; many: boolean; shine: Animated.Value }) {
-  const shape = points.map(point => `${point.x},${point.y}`).join(" "), travel = useRef(new Animated.Value(0)).current;
-  const path = useMemo(() => { const stops: { at: number; x: number; y: number }[] = []; let at = 0; for (const [index, point] of points.entries()) { if (index) { const step = Math.hypot(point.x - points[index - 1]!.x, point.y - points[index - 1]!.y); if (!step) continue; at += step; } stops.push({ at, ...point }); } return { stops, length: at }; }, [shape]);
-  useEffect(() => { if (!path.length) return; travel.setValue(0); const run = Animated.loop(Animated.timing(travel, { toValue: path.length, duration: path.length / dots.speed * 1000, easing: t => t, useNativeDriver: false })); run.start(); return () => run.stop(); }, [travel, path]);
-  const moves = useMemo(() => !path.length ? [] : Array.from({ length: Math.max(1, Math.min(many ? 1 : dots.max, Math.floor(path.length / dots.gap))) }, (_, index) => { const { inputRange, x, y } = trackOf(path.stops, path.length, index * dots.gap); return [{ translateX: travel.interpolate({ inputRange, outputRange: x, extrapolate: "clamp" }) }, { translateY: travel.interpolate({ inputRange, outputRange: y, extrapolate: "clamp" }) }]; }), [travel, path, many]);
-  const Mark = many ? View : Animated.View, half = dots.size / 2, halo = 9, between = (from: number, to: number) => shine.interpolate({ inputRange: [0, 1], outputRange: [from, to] });
-  return <>{moves.map((transform, index) => <Animated.View key={index} testID={`orchestration-dot-${edgeId}-${index}`} pointerEvents="none" style={{ position: "absolute", left: -half, top: -half, width: dots.size, height: dots.size, transform, ...(many ? { opacity: between(0.5, 1) } : {}) }}>
-    <Mark style={{ position: "absolute", left: half - halo, top: half - halo, width: halo * 2, height: halo * 2, borderRadius: halo, backgroundColor: color, ...(many ? { opacity: 0.45 } : { opacity: between(0.08, 0.45), transform: [{ scale: between(0.7, 1) }] }) }} />
-    <Mark style={{ width: dots.size, height: dots.size, borderRadius: half, backgroundColor: color, ...(many ? {} : { transform: [{ scale: between(0.8, 1.1) }] }) }} /></Animated.View>)}</>;
-}
+const part = (hex: string, at: number) => parseInt(hex.slice(at, at + 2), 16), full = (color: string) => /^#[0-9a-f]{6}/i.test(color);
+/** 두 색을 섞은 불투명한 색. 겹쳐 그은 선이 그 자리만 진해지지 않는다. */
+export const blend = (front: string, back: string, share: number) => full(front) && full(back) ? `#${[1, 3, 5].map(at => Math.round(part(front, at) * share + part(back, at) * (1 - share)).toString(16).padStart(2, "0")).join("")}` : front;
+export const faded = (color: string, share: number) => full(color) ? `${color.slice(0, 7)}${Math.round(share * 255).toString(16).padStart(2, "0")}` : color;
 
-/** 모든 원이 함께 반짝인다. */
-function useShine(on: boolean) {
-  const shine = useRef(new Animated.Value(0)).current;
-  useEffect(() => { if (!on) return; const step = (toValue: number) => Animated.timing(shine, { toValue, duration: 700, useNativeDriver: false }), run = Animated.loop(Animated.sequence([step(1), step(0)])); run.start(); return () => run.stop(); }, [on, shine]);
-  return shine;
-}
-/** 글이 같으면 앞의 값을 준다. */
-function useSame<T>(value: T, text: string): T { const last = useRef({ text, value }); if (last.current.text !== text) last.current = { text, value }; return last.current.value; }
-/** active: 지금 일이 흐르는 선. moving이 거짓이면(가려졌거나 움직임 줄이기) 색만 바뀐다. 카드의 글만 바뀌었으면 선은 다시 그리지 않는다. */
-export function Edges({ theme, edges, active, moving }: { theme: Theme; edges: readonly PlacedEdge[]; active: ReadonlySet<string>; moving: boolean }) {
-  return <Lines theme={theme} edges={edges} active={useSame(active, [...active].join())} moving={moving} />;
-}
-const Lines = memo(function Lines({ theme, edges, active, moving }: { theme: Theme; edges: readonly PlacedEdge[]; active: ReadonlySet<string>; moving: boolean }) {
-  const c = theme.colors, drawn = useMemo(() => edges.map(edge => ({ edge, segments: segmentsOf(edge.points, dashOf(edge.kind)), angle: segmentsOf(edge.points).at(-1)?.angle })), [edges]), shine = useShine(moving && active.size > 0);
-  return <>{drawn.map(({ edge, segments, angle }) => {
-    const tip = edge.points.at(-1), on = active.has(edge.id), color = on ? c.statusSuccess : edge.tentative ? c.foregroundMuted : colorOf(edge.kind, c), opacity = on ? 1 : edge.tentative ? 0.52 : rest;
-    return <View key={edge.id} testID={`orchestration-edge-${edge.id}`} pointerEvents="none" style={{ position: "absolute", inset: 0 }}>
-      {segments.map((segment, index) => <Bar key={index} segment={segment} color={color} opacity={on && moving ? 0.5 : opacity} />)}
-      {!edge.branch && angle !== undefined && tip && (on && edge.label === undefined ? [0, 14] : [0]).map(back => <Tip key={back} tip={tip} angle={angle} back={back} active={on} color={color} background={c.surface0} opacity={opacity} testID={back ? `orchestration-arrow-${edge.id}-second` : `orchestration-arrow-${edge.id}`} />)}
-      {!!edge.labelWidth && !!edgeText(edge) && <Text numberOfLines={1} style={{ ...type.caption, position: "absolute", left: edge.labelAt.x, top: edge.labelAt.y, maxWidth: edge.labelWidth, color: on ? c.foreground : c.foregroundMuted, backgroundColor: c.surface0 }}>{edgeText(edge)}</Text>}
-      {on && moving && <Dots points={edge.points} color={color} edgeId={edge.id} many={active.size > dots.many} shine={shine} />}
+const colorOf = (line: Pick<Line, "on" | "back" | "soft">, c: Theme["colors"]) => line.on ? blend(c.statusSuccess, c.surface0, 0.7) : blend(c.foregroundMuted, c.surface0, line.back ? 0.5 : line.soft ? 0.56 : 0.78);
+
+/** 선과 화살표. 흐르는 선을 나중에 그려 다른 선에 가려지지 않게 한다. */
+export const Lines = memo(function Lines({ theme, lines }: { theme: Theme; lines: readonly Line[] }) {
+  const c = theme.colors, drawn = useMemo(() => [...lines].sort((a, b) => Number(a.on) - Number(b.on)).map(line => ({ line, segments: segmentsOf(line.points, line.back ? [6, 4] : undefined) })), [lines]);
+  return <>{drawn.map(({ line, segments }) => {
+    const color = colorOf(line, c), tip = line.tip;
+    return <View key={line.id} testID={`orchestration-edge-${line.id}`} pointerEvents="none" style={{ position: "absolute", inset: 0 }}>
+      {segments.map((segment, index) => <Bar key={index} segment={segment} color={color} join={!line.back} />)}
+      {tip && <View testID={`orchestration-arrow-${line.id}`} style={{ position: "absolute", left: tip.x - 9, top: tip.y - 5, width: 9, height: 10, transform: [{ translateX: 4.5 }, { rotate: `${tip.angle}deg` }, { translateX: -4.5 }] }}>
+        <View style={{ width: 0, height: 0, borderTopWidth: 5, borderBottomWidth: 5, borderLeftWidth: 9, borderTopColor: "transparent", borderBottomColor: "transparent", borderLeftColor: line.on ? c.statusSuccess : color }} /></View>}
     </View>;
   })}</>;
 });
+/** 선에 적는 말: 그 선 끝의 일이 무엇인지(탐색, 구현)와, 돌아가는 까닭(실패, 재작업) */
+export const Labels = memo(function Labels({ theme, labels }: { theme: Theme; labels: readonly Label[] }) {
+  const c = theme.colors;
+  return <View pointerEvents="none" style={{ position: "absolute", inset: 0 }}>{labels.map(label => <Text key={label.id} testID={`graph-line-label-${label.id}`} numberOfLines={1} maxFontSizeMultiplier={1.1} style={{ ...type.caption, fontWeight: label.soft ? type.caption.fontWeight : type.label.fontWeight, position: "absolute", left: label.x, top: label.y, width: label.width, textAlign: label.align, color: label.on ? c.statusSuccess : label.soft ? c.foregroundMuted : c.foreground, ...(label.solid ? { backgroundColor: c.surface0 } : {}) }}>{label.text}</Text>)}</View>;
+});
 
-export function Legend({ theme, hidden }: { theme: Theme; hidden: boolean }) {
-  const c = theme.colors, item = { flexDirection: "row", alignItems: "center", gap: 4 } as const, word = { ...type.caption, color: c.foregroundMuted };
-  return <View accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"} style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, paddingHorizontal: 12, paddingVertical: 4, backgroundColor: c.surface1 }}>
-    {([["맡김, 결과물 전달, 승인", "forward"], ["고칠 것", "revise"]] as const).map(([label, kind]) => <View key={kind} style={item}>
-      <View style={{ width: 16, height: 12 }}>{segmentsOf([{ x: 0, y: 6 }, { x: 16, y: 6 }], dashOf(kind)).map((segment, index) => <Bar key={index} segment={segment} color={colorOf(kind, c)} opacity={rest} />)}</View><Text style={word}>{label}</Text></View>)}
-    <View style={item}><View style={{ width: 24, height: 14 }}>{[0, 10].map(back => <Tip key={back} tip={{ x: 24, y: 7 }} angle={0} back={back} active={false} color={c.statusSuccess} background={c.surface1} opacity={1} />)}</View><Text style={word}>진행 중</Text></View>
-  </View>;
-}
+const size = 10, speed = 105;
+/** 원 하나가 처음에서 끝까지 가고, 닿으면 다시 처음에서 나온다. 되풀이하는 움직임은 useNativeDriver: false여야 PC와 웹에서 멈추지 않는다. */
+const Moving = memo(function Moving({ belt, color }: { belt: Belt; color: string }) {
+  const travel = useRef(new Animated.Value(0)).current, shape = JSON.stringify(belt);
+  useEffect(() => { if (!belt.total) return; travel.setValue(0); const run = Animated.loop(Animated.timing(travel, { toValue: belt.total, duration: belt.total / speed * 1000, easing: t => t, useNativeDriver: false })); run.start(); return () => run.stop(); }, [travel, shape]);
+  const moves = useMemo(() => belt.dots.map(({ points, wait }) => {
+    const stops = [{ at: 0, ...points[0]! }]; let at = wait; if (wait) stops.push({ at, ...points[0]! });
+    points.slice(1).forEach((b, index) => { const a = points[index]!, step = Math.hypot(b.x - a.x, b.y - a.y); if (step) stops.push({ at: at += step, ...b }); });
+    const inputRange = stops.map(stop => stop.at), to = (outputRange: number[]) => travel.interpolate({ inputRange, outputRange, extrapolate: "clamp" });
+    return stops.length > 1 ? [{ translateX: to(stops.map(stop => stop.x)) }, { translateY: to(stops.map(stop => stop.y)) }] : undefined;
+  }), [travel, shape]);
+  return <>{moves.map((transform, index) => transform && <Animated.View key={index} testID={`orchestration-dot-${belt.id}-${index}`} pointerEvents="none" style={{ position: "absolute", left: -size / 2, top: -size / 2, width: size, height: size, borderRadius: size / 2, backgroundColor: color, boxShadow: `0px 0px 10px 2px ${faded(color, 0.8)}`, transform }} />)}</>;
+}, (a, b) => a.color === b.color && JSON.stringify(a.belt) === JSON.stringify(b.belt));
+export const Belts = ({ theme, belts }: { theme: Theme; belts: readonly Belt[] }) => <>{belts.map(belt => <Moving key={belt.id} belt={belt} color={theme.colors.statusSuccess} />)}</>;
