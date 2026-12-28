@@ -2,10 +2,12 @@
 // 대화 목록을 받아 World로. 플러그인 하나에 구독은 하나만 열고 여러 화면이 나눠 쓴다.
 import { useCallback, useEffect, useState } from "react";
 import { usePaseo, type PluginClientContext } from "@getpaseo/plugin/client";
-import type { OwnedSubscription, PaseoAgentListResult, PaseoAgentUpdate } from "@getpaseo/client";
 import { worldOf, type Entry, type World } from "../../shared/record";
 
 type Paseo = PluginClientContext["paseo"];
+// @getpaseo/client에서 바로 가져오면 플러그인만 받은 쪽에서 찾지 못해 설치가 안 된다.
+type PaseoAgentListResult = Awaited<ReturnType<Paseo["agents"]["list"]>>;
+type PaseoAgentUpdate = Parameters<Parameters<Paseo["agents"]["subscribe"]>[0]>[0];
 interface Feed {
   world: World | null; failed: string | null;
   entries: Map<string, Entry>; archived: Map<string, Entry>;
@@ -33,7 +35,7 @@ function apply(entries: Map<string, Entry>, update: PaseoAgentUpdate, previous?:
 
 // 목록을 다 읽기 전까지는 앞 목록을 보이고 갱신은 새 목록에 합친다.
 function open(paseo: Paseo, feed: Feed) {
-  let alive = true, timer: ReturnType<typeof setTimeout> | undefined, held: OwnedSubscription<PaseoAgentListResult> | undefined;
+  let alive = true, timer: ReturnType<typeof setTimeout> | undefined, held: PaseoAgentListResult["subscription"];
   let unwatch: (() => void) | undefined, pending: Map<string, PaseoAgentUpdate> | null = new Map();
   const release = (subscription: typeof held) => void subscription?.release().catch(error => console.warn("대화 목록 구독 해제", error));
   const off = paseo.agents.subscribe(update => {
