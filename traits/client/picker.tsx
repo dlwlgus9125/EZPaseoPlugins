@@ -56,7 +56,7 @@ export function TraitPicker({ theme, compact, provider, selection, onApply, onCl
             <Pressable accessibilityRole="checkbox" accessibilityLabel={one.name} accessibilityHint={blocked.length ? `동시 선택 불가 · ${names(blocked)}` : undefined} accessibilityState={{ checked, disabled: saving }} disabled={saving}
               onPress={() => { if (blocked.length) setReplacement(one.id); else pick(checked ? current.filter(id => id !== one.id) : [...current, one.id]); }} style={{ ...control, flex: 1 }}>
               <ChoiceMark theme={theme} checked={checked} checkbox />
-              <View style={{ flex: 1 }}>{line(one.name)}{line(one.description, true)}{!!blocked.length && line(`동시 선택 불가 · ${names(blocked)}`, true)}</View>
+              <View style={{ flex: 1 }}>{line(one.name)}{line(one.about, true)}{!!blocked.length && line(`동시 선택 불가 · ${names(blocked)}`, true)}</View>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={`${one.name} 전문 보기`} accessibilityState={{ expanded: shown, disabled: saving }} disabled={saving} onPress={() => setBodyId(shown ? undefined : one.id)} style={{ ...pressTarget, justifyContent: "center", alignItems: "center" }}>
               <Icon name={shown ? "ChevronDown" : "ChevronRight"} color={c.foreground} size={16} />

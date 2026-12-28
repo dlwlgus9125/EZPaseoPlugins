@@ -3,6 +3,7 @@ export default {
   id: "k-surgical",
   name: "변경 범위 준수",
   description: "요청에 닿는 줄만",
+  about: "요청 관련 부분만 변경",
   body: `## 3. Surgical Changes
 
 **Touch only what you must. Clean up only your own mess.**

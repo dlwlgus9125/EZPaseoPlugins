@@ -3,9 +3,11 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { attach } from "./server/open";
 import { reopen, reopenPicked } from "./server/reopen";
 import { applyRpc } from "./shared/rpc";
-import { pending } from "./shared/state";
+import { pending, unpicked } from "./shared/state";
 
 export default function contribute(server: PluginServerContext) {
+  // 고르지 않은 새 대화는 기본을 켜고 시작한다. 만들 때는 라벨이 보이지 않아 표만 달고, 처음 열릴 때 정한다. 이미 있는 대화는 여기를 지나지 않는다.
+  server.addHook("agent.create.before", async ({ request }) => unpicked(request.metadata ?? {}) ? { ...request, metadata: { ...request.metadata, "ez.traits.new": true } } : undefined);
   // 여기서 던지면 대화가 열리지 않으므로 실패하면 받은 그대로 둔다.
   server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     try { const text = attach(request, paseo); if (text) return { ...request, appendSystemPrompt: [...(request.appendSystemPrompt ?? []), text] }; }

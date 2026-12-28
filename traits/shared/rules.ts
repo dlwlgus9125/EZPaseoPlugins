@@ -9,6 +9,7 @@ export function clean(value: unknown): string[] {
   for (const id of given.map(one => String(one).trim())) if (traits.some(one => one.id === id) && !kept.includes(id) && !against(id, kept).length) kept.push(id);
   return traits.filter(one => kept.includes(one.id)).map(one => one.id);
 }
+export const aboutOf = (ids: readonly string[]) => traits.filter(one => ids.includes(one.id)).map(one => one.about);
 export const namesOf = (ids: readonly string[]) => traits.filter(one => ids.includes(one.id)).map(one => one.name);
 export const bundleOf = (ids: readonly string[]) => bundles.find(one => one.ids.length === ids.length && one.ids.every(id => ids.includes(id)));
 /** 단추에 보이는 이름. 묶음이면 묶음의 이름, 아니면 "간결성 외 1개" */

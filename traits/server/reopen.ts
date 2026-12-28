@@ -21,7 +21,7 @@ export function reopen(paseo: Paseo, id: string): Promise<void> {
 /** 방금 "적용"을 누른 대화 하나를 표로 찾아 다시 연다. */
 export async function reopenPicked(paseo: Paseo, pick: string) {
   for (let cursor: string | undefined, more = true; more;) {
-    const page = await paseo.agents.list({ page: { limit: 200, ...(cursor ? { cursor } : {}) } }), hit = page.entries.find(({ agent }) => agent.metadata?.["ez.traits.pick"] === pick);
+    const page = await paseo.agents.list({ filter: { includeBackground: true }, page: { limit: 200, ...(cursor ? { cursor } : {}) } }), hit = page.entries.find(({ agent }) => agent.metadata?.["ez.traits.pick"] === pick);
     if (hit) { void reopen(paseo, hit.agent.id); return; }
     cursor = page.pageInfo?.nextCursor ?? undefined; more = !!page.pageInfo?.hasMore && !!cursor;
   }

@@ -3,6 +3,7 @@ export default {
   id: "k-simple",
   name: "간결성",
   description: "요청 밖 기능·추상화 금지",
+  about: "요청 외 기능·추상화 금지",
   body: `## 2. Simplicity First
 
 **Minimum code that solves the problem. Nothing speculative.**

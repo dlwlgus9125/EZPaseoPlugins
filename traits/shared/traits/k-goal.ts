@@ -3,6 +3,7 @@ export default {
   id: "k-goal",
   name: "완료 기준 검증",
   description: "성공 기준 정하고 반복",
+  about: "성공 기준 설정 후 충족까지 반복",
   body: `## 4. Goal-Driven Execution
 
 **Define success criteria. Loop until verified.**

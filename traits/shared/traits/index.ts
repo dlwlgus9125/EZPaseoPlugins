@@ -7,7 +7,7 @@ import judge from "./judge";
 import narrow from "./narrow";
 import widen from "./widen";
 
-export interface Trait { id: string; name: string; description: string; body: string }
+export interface Trait { id: string; name: string; /** 일을 맡기는 에이전트가 받는 목록 글에 들어간다. 고치면 rev를 올린다 */ description: string; /** 화면에 보이는 설명 */ about: string; body: string }
 /** 글의 판. 글을 고치면 하나 올린다. */
 export const rev = 1;
 /** 여기 적힌 순서대로 보이고 붙는다. */
@@ -19,5 +19,7 @@ export const bundles = [
   { id: "explore", name: "넓게 찾기", ids: ["widen", "k-think", "k-goal"] },
   { id: "review", name: "검토", ids: ["judge", "k-think", "k-goal"] },
 ];
+/** 새 대화가 처음부터 켜고 시작하는 것. 비우면 고른 대화에만 붙는다 */
+export const starting = bundles[0]!.ids;
 /** 같이 고를 수 없는 짝 */
 export const conflicts = [["widen", "narrow"], ["widen", "k-simple"], ["widen", "k-surgical"]];

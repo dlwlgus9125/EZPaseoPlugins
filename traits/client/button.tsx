@@ -5,17 +5,18 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { applyRpc } from "../shared/rpc";
 import { shortName } from "../shared/rules";
-import { stateOf } from "../shared/state";
+import { draftOf, stateOf } from "../shared/state";
 import { traits } from "../shared/traits";
 import { space, type } from "./kit/style";
 import { TraitPicker } from "./picker";
 
 export function TraitButton({ theme, layout }: PluginComposerItemProps) {
   const c = theme.colors, composer = useComposer(), apply = useRpc(applyRpc), [open, setOpen] = useState(false), started = composer.context === "agent";
-  const { ids, by, text } = stateOf(composer.agent.metadata), name = shortName(ids), state = started ? text : "", label = ["특성", name, state].filter(Boolean).join(" · ");
+  const { ids, by, text } = started ? stateOf(composer.agent.metadata) : { ids: draftOf(composer.agent.metadata), by: undefined, text: "" }, name = shortName(ids), state = started ? text : "", label = ["특성", name, state].filter(Boolean).join(" · ");
   async function pick(next: string[]) {
+    // 모두 끈 것도 빈 목록으로 적는다. 지우면 새 대화가 기본을 켜고 시작한다.
     const mark = started ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` : null;
-    await composer.setMetadata({ "ez.traits": next.length ? next : null, ...(mark ? { "ez.traits.pick": mark } : {}) });
+    await composer.setMetadata({ "ez.traits": next, ...(mark ? { "ez.traits.pick": mark } : {}) });
     // 이미 열린 대화는 다시 열려야 붙는다. 지금 실패해도 다음 답변이 끝날 때 서버가 다시 해 본다.
     if (mark) void apply({ pick: mark }).catch(error => console.warn("특성 붙이기", error));
   }

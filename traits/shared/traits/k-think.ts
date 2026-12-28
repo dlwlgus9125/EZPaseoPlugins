@@ -3,6 +3,7 @@ export default {
   id: "k-think",
   name: "사전 검토",
   description: "가정 밝히기·해석 펼치기·불명확하면 묻기",
+  about: "가정 명시, 해석 비교, 불명확 시 질의",
   body: `Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
 **Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
