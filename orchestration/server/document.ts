@@ -32,6 +32,7 @@ export const documentInput = z.object({
   done: list.describe(of("report", "done")), notDone: list.describe(of("report", "notDone")), decided: list.describe(of("report", "decided")), grantsUsed: list.describe(of("report", "grantsUsed")),
   verified: z.array(z.object({ command: text, result: text })).optional().describe(of("report", "verified")), made: list.describe(of("report", "made")),
   size: z.enum(["lead", "command"]).optional().describe(of("handoff", "size")), goal: text.optional().describe(of("handoff", "goal")), output: list.describe(of("handoff", "output")), keep: list.describe(of("handoff", "keep")), found: list.describe(of("handoff", "found")),
+  traits: z.array(text).optional().describe("handoff: 받은 지침 목록에서 고른 id 목록. 목록을 받지 못했으면 지어내지 말고 생략한다. 생략하면 기본 넷, 빈 목록이면 붙이지 않는다"),
   where: text.optional().describe("handoff: 일이 있을 폴더의 전체 경로"), run: text.optional().describe("handoff: 고쳐 다시 낼 때 앞 제안의 번호"),
 });
 export type DocumentInput = z.output<typeof documentInput>;

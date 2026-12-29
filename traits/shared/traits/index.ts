@@ -7,9 +7,11 @@ import judge from "./judge";
 import narrow from "./narrow";
 import widen from "./widen";
 
-export interface Trait { id: string; name: string; /** 일을 맡기는 에이전트가 받는 목록 글에 들어간다. 고치면 rev를 올린다 */ description: string; /** 화면에 보이는 설명 */ about: string; body: string }
-/** 글의 판. 글을 고치면 하나 올린다. */
+export interface Trait { id: string; name: string; /** 일을 맡기는 에이전트가 받는 목록 글에 들어간다. 고치면 listRev를 올린다 */ description: string; /** 화면에 보이는 설명 */ about: string; body: string }
+/** 특성 글의 판. 특성 글을 고치면 올린다. */
 export const rev = 1;
+/** 목록 글의 판. 목록 글이나 목록에 들어가는 설명을 고치면 올린다. */
+export const listRev = 2;
 /** 여기 적힌 순서대로 보이고 붙는다. */
 export const traits: Trait[] = [widen, narrow, judge, think, simple, surgical, goal];
 /** 고르는 창의 "캐릭터" */

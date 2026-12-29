@@ -72,6 +72,6 @@ export const documentTool = defineAgentTool({
     const seen = made.kind === "report" ? judgeMade(made.input.made, now.cwd, fails, at) : {};
     if (seen.back) return { patch: { "ez.work": { ...work, fails: [...fails, seen.fail!] } }, out: refuse(seen.back) };
     const doc = seen.note && made.kind === "report" ? { ...made, input: { ...made.input, notDone: [...made.input.notDone, seen.note] } } : made, next = { ...work, ...(doc.kind !== "report" && fails.length ? { fails } : {}), title: work.title ?? doc.input.title, state: doc.kind === "report" ? "reported" as const : "waiting" as const, doc: doc.kind, line: lineOf(doc), at };
-    return { patch: { "ez.docs": [...docs, doc], ...(doc.kind === "handoff" ? {} : { "ez.work": next }) }, out: { text: `문서를 냈습니다(${doc.id}${doc.kind === "handoff" ? `, run ${run}` : ""}). 답변이 끝나면 카드로 보입니다. 문서에 적은 것은 글로 되풀이하지 않습니다. 문서에 없는 것만 적고, 없으면 한 줄로 끝냅니다.${doc.kind === "handoff" ? `\n${proposalsText([...docs, doc], meta)}` : ""}` } };
+    return { patch: { "ez.docs": [...docs, doc], ...(doc.kind === "handoff" && input.traits !== undefined ? { [`ez.handoff.traits.${doc.id}`]: input.traits } : {}), ...(doc.kind === "handoff" ? {} : { "ez.work": next }) }, out: { text: `문서를 냈습니다(${doc.id}${doc.kind === "handoff" ? `, run ${run}` : ""}). 답변이 끝나면 카드로 보입니다. 문서에 적은 것은 글로 되풀이하지 않습니다. 문서에 없는 것만 적고, 없으면 한 줄로 끝냅니다.${doc.kind === "handoff" ? `\n${proposalsText([...docs, doc], meta)}` : ""}` } };
   }),
 });

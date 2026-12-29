@@ -66,7 +66,8 @@ async function start(paseo: Paseo, agent: Snapshot, doc: Handoff, at: string): P
   if (input.where ? !isFolder(cwd) : !/^r-[0-9a-z-]+$/.test(run)) throw new Error(`열 수 없는 자리: ${cwd}`);
   if (!input.where) fs.mkdirSync(cwd, { recursive: true });
   const { config } = await paseo.config.get() as any, made = configFor(role, config?.agentProfiles ?? [], agent)!;
-  const metadata = { "ez.role": role, "ez.run": run, "ez.from": { agentId: agent.id, doc: doc.id }, "ez.work": { ...emptyWork(run, "0", at), title: input.title, line: "인계 문서를 읽는 중" } } as any;
+  const selected = agent.metadata?.[`ez.handoff.traits.${doc.id}`];
+  const metadata = { ...(Array.isArray(selected) && selected.every((id: unknown) => typeof id === "string") ? { "ez.traits": selected } : {}), "ez.role": role, "ez.run": run, "ez.from": { agentId: agent.id, doc: doc.id }, "ez.work": { ...emptyWork(run, "0", at), title: input.title, line: "인계 문서를 읽는 중" } } as any;
   // 이 업무로 이미 연 대화가 있으면 그것이다. 열어 놓고 적지 못한 경우다.
   const already = (await listAll(paseo)).find(({ agent: one }) => one.metadata?.["ez.run"] === run && (one.metadata["ez.from"] as { agentId?: string } | undefined)?.agentId === agent.id); if (already) return already.agent.id;
   // 만드는 도중에 Paseo가 꺼졌다 켜지면 그 번호의 만들기는 늘 실패로 돌아온다. 대화가 이미 생겼으면 그것을 쓰고, 없으면 둘째 번호로 한 번 더 만든다.
