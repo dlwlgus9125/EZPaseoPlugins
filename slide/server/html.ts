@@ -1,5 +1,6 @@
 import { parseFragment, serialize, type DefaultTreeAdapterTypes as Tree } from "parse5";
-import type { Edit, Target } from "../shared/deck";
+import { orderValue, type Edit, type Target } from "../shared/deck";
+import { orderAttribute } from "../shared/order";
 import { readPx, readStyle } from "../shared/style";
 
 const tags = new Set(("section div span h1 h2 h3 h4 h5 h6 p img strong b em i small s u sub sup br hr " +
@@ -123,6 +124,10 @@ export function valueOf(html: string, page: Page, target: Target, field: Field):
     return loc && html.slice(loc.startOffset, loc.endOffset);
   }
   if (!node) return;
+  if (field === "order") {
+    const value = orderValue.safeParse(attr(node, orderAttribute));
+    return value.success ? value.data : null;
+  }
   if (field === "text") return serialize(node);
   const style = attr(node, "style");
   return field === "color" ? readStyle(style, field) : readPx(style, field);
@@ -236,6 +241,13 @@ export function patch(html: string, page: Page, target: Target, field: Field, va
   const node = targetOf(page, target), loc = node?.sourceCodeLocation;
   if (!node || !loc?.startTag) throw new Error("요소가 바뀌었습니다. 다시 골라 주세요.");
   if (field === "removed") return replace(html, [{ start: loc.startOffset, end: loc.endOffset, value: "" }]);
+  if (field === "order") {
+    const order = loc.attrs?.[orderAttribute];
+    const start = order?.startOffset ?? loc.startTag.endOffset - (html[loc.startTag.endOffset - 2] === "/" ? 2 : 1);
+    const end = order?.endOffset ?? start;
+    const text = value === null ? "" : (order ? "" : " ") + orderAttribute + '="' + escapeAttr(orderValue.parse(value), '"') + '"';
+    return replace(html, [{ start, end, value: text }]);
+  }
   if (field === "text") {
     if (!loc.endTag || ["style", "title", "desc"].includes(node.tagName) || node.namespaceURI.endsWith("/svg")) throw new Error("이 자리의 글은 고칠 수 없습니다.");
     editableText(node, String(value));
@@ -265,7 +277,7 @@ export function editPage(html: string, edits: Edit[]) {
   const original = inspect(html);
   if (original.html === null) throw new Error(original.problems.join("\n"));
   for (const edit of edits) {
-    if (edit.path.length && (edit.field === "removed" || geometry.some(field => field === edit.field))) throw new Error("맨 위 요소만 옮기거나 지울 수 있습니다.");
+    if (edit.path.length && (edit.field === "removed" || edit.field === "order" || geometry.some(field => field === edit.field))) throw new Error("맨 위 요소만 옮기거나 지울 수 있습니다.");
     const actual = valueOf(html, original, edit, edit.field);
     if (edit.field === "removed" ? typeof actual !== "string" : !equal(actual, edit.before)) throw new Error("그 사이 바뀌었습니다. 다시 눌러 주세요.");
   }

@@ -11,7 +11,7 @@ import { useBack } from "./kit/back";
 import { Detail } from "./kit/detail";
 import { DocSheet } from "./kit/doc";
 import { FailureLine } from "./kit/failure-line";
-import { useEntryHandled } from "./kit/entry";
+import { useSideTile } from "./kit/entry";
 import { space } from "./kit/style";
 import { useWorld } from "./kit/use-world";
 import { useVoiceSeat } from "./kit/voice";
@@ -49,7 +49,7 @@ export function HubScreen({ theme, host, layout, navigation, params, openScreen,
   useEffect(() => { if (made && world?.by[made]) setMade(null); }, [made, world]);
   const opening = useRef(false); useEffect(() => { if (!world || secretary || trouble || depth || opening.current) return; opening.current = true; void openOne().finally(() => { opening.current = false; }); }, [world, secretary, trouble, depth, openOne]);
 
-  const peer = talk && talk !== secretary ? world?.by[talk] : undefined, sheet: Doc | undefined = doc && world ? world.docs.find(one => one.id === doc.id && one.agentId === doc.agentId) : undefined, graph = useEntryHandled("graph-panel");
+  const peer = talk && talk !== secretary ? world?.by[talk] : undefined, sheet: Doc | undefined = doc && world ? world.docs.find(one => one.id === doc.id && one.agentId === doc.agentId) : undefined, graph = useSideTile("graph");
   const toSecretary = () => { setDoc(null); setMenu(false); if (pushed) pop(openScreen, depth); else { setTalk(null); setPanel(null); } };
   const open = (id: string | null) => { const other = id === secretary ? null : id; if (!other && compact) return toSecretary(); setMenu(false); setDoc(null); if (compact) push(openScreen, { talk: other! }, depth + 1); else setTalk(other); };
   // 휴대폰의 타일은 보던 대화 위에 한 겹, 결재함과 프로젝트는 그 타일 위에 또 한 겹이다. 닫으면 보던 대화로 온다.
@@ -78,7 +78,7 @@ export function HubScreen({ theme, host, layout, navigation, params, openScreen,
   return <View style={{ flex: 1 }}>
     <Shell theme={theme} compact={compact} panel={panel} onPanel={openPanel} onMenu={() => setMenu(true)}
       title={peer ? [peer.role && roleName[peer.role], peer.role === "secretary" ? stamp(spoke(peer), now) : peer.parent || !peer.role ? peer.title : peer.project].filter(Boolean).join(" · ") : null}
-      tools={peer ? <>{talkProps && <EarlyGraph client={client} workspaceId={talkProps.workspaceId} agentId={peer.id} />}<ToSecretary theme={theme} onPress={() => open(null)} /></> : null}
+      tools={peer ? <>{talkProps && <EarlyGraph workspaceId={talkProps.workspaceId} agentId={peer.id} />}<ToSecretary theme={theme} onPress={() => open(null)} /></> : null}
       ring={!top || compact && panel ? <Ring small theme={theme} kind={kind} waiting={waiting.length} size={48} accessibilityLabel={ringLabel} onPress={onRing} /> : null}
       page={!world ? null : panel === "tiles" ? <ScrollView>{talkProps && <View style={{ borderBottomWidth: 1, borderColor: theme.colors.border }}><EmbeddedTiles {...talkProps} /></View>}<Tiles theme={theme} waiting={waiting.length} onOpen={openPanel} /></ScrollView> : panel === "inbox" ? <Inbox theme={theme} compact={compact} world={world} waiting={waiting} now={now} onOpen={openDoc} />
         : panel === "projects" ? <Projects theme={theme} rows={projects} now={now} onDoc={openDoc} onChat={open} onGraph={graph ? toGraph : undefined} /> : panel ? <OwnPage key={panel} theme={theme} compact={compact} name={panel} /> : null}

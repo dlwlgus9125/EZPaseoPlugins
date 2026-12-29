@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deckName, deckViewSchema, type Deck, type DeckRow, type DeckView, type Edit, type Note } from "../shared/deck";
+import { orderAttribute } from "../shared/order";
 import { changed, createDeck, deckFolder, deckRows, message, missing, putText, readDeck, sameFiles, stampOf, workspace, type Files, type Snapshot } from "./files";
 import { editPage, inspect, textOf } from "./html";
 import { bookPath, changeBook, dataFolder, emptyHistory, emptyNotes, historySchema, notesSchema, readBook } from "./journal";
@@ -99,10 +100,10 @@ export function openStore(home = dataFolder(), now = Date.now) {
     for (const listener of one.listeners) listener(view);
   }
 
-  function record(one: State, files: Files, group: string) {
+  function record(one: State, files: Files, group: string, maxGap = 3000) {
     return changeBook(one.book, historyFile, historySchema, emptyHistory, old => {
       const frames = [...old.frames], at = now(), last = frames.at(-1);
-      if (group && last?.group === group && at - last.at <= 3000) frames[frames.length - 1] = { ...last, at };
+      if (group && last?.group === group && at - last.at <= maxGap) frames[frames.length - 1] = { ...last, at };
       else frames.push({ files, at, group });
       return { data: { rev: Math.max(old.rev + 1, bump(one)), frames: frames.slice(-100) }, result: old };
     });
@@ -184,7 +185,7 @@ export function openStore(home = dataFolder(), now = Date.now) {
     catch (error) { return { ...fallback, ...answer(one, message(error)) }; }
   }
 
-  function edit(dir: string, name: string, slide: string, edits: Edit[]) {
+  function edit(dir: string, name: string, slide: string, edits: Edit[], nudgeId?: string) {
     const one = state(dir, name);
     return action(one, {}, () => {
       for (let retry = 0; retry < 5; retry++) {
@@ -194,8 +195,11 @@ export function openStore(home = dataFolder(), now = Date.now) {
         const html = editPage(raw, edits);
         if (html === raw) return {};
         const textOnly = edits.every(edit => edit.field === "text");
-        const group = textOnly ? JSON.stringify([slide, edits.map(({ el, path }) => [el, path]).sort()]) : "";
-        const previous = record(one, before.files, group);
+        const nudge = nudgeId && edits.every(step => !step.path.length && (step.field === "left" || step.field === "top") && step.after !== null);
+        const group = nudge ? JSON.stringify(["nudge", slide, edits.map(step => step.el).sort(), nudgeId])
+          : textOnly ? JSON.stringify([slide, edits.map(({ el, path }) => [el, path]).sort()]) : "";
+        // 방향키 묶음의 시간은 화면의 키 입력으로 정한다. 저장 요청은 늦게 도착할 수 있다.
+        const previous = record(one, before.files, group, nudge ? Infinity : undefined);
         try {
           if (!putText(before.root, file, raw, html)) { restoreHistory(one, previous); continue; }
         } catch (error) { restoreHistory(one, previous); throw error; }
@@ -377,7 +381,8 @@ export function openStore(home = dataFolder(), now = Date.now) {
       const one = state(dir, name), snapshot = need(one);
       const pages = snapshot.slides.map(slide => {
         const raw = snapshot.files[slide.id + ".html"], page = raw && inspect(raw);
-        const elements = !page || page.html === null ? [] : [...page.elements].map(([id, node]) => ({ id, place: node.attrs.find(attr => attr.name === "style")?.value, text: textOf(node).trim().slice(0, 200) }));
+        const elements = !page || page.html === null ? [] : [...page.elements].map(([id, node]) => ({ id, place: node.attrs.find(attr => attr.name === "style")?.value,
+          order: node.attrs.find(attr => attr.name === orderAttribute)?.value, text: textOf(node).trim().slice(0, 200) }));
         return { id: slide.id, elements, problems: slide.problems };
       });
       const live = project(one, snapshot), problems = problemsOf(live);

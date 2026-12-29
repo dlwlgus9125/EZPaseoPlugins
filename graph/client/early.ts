@@ -8,8 +8,8 @@ export function hasDelegatedWork(value: unknown): boolean {
 }
 
 // 대화가 다시 그려져도 이미 열었던 탭은 사용자가 닫은 대로 둔다.
-const session = globalThis as typeof globalThis & { __ezHubOpenedGraphs?: Set<string> };
-const opened = session.__ezHubOpenedGraphs ??= new Set<string>();
+const session = globalThis as typeof globalThis & { __ezOpenedGraphs?: Set<string> };
+const opened = session.__ezOpenedGraphs ??= new Set<string>();
 export function openGraphEarly(key: string, ready: boolean, available: boolean, open: () => void) {
   if (!ready || !available || opened.has(key)) return;
   open();

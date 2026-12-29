@@ -27,7 +27,7 @@ function signal<T, Answer>(name: string) {
   };
 }
 
-type Entry = "graph" | "slides" | "day" | "secretary" | "graph-panel" | "slides-panel";
+type Entry = "graph" | "slides" | "day" | "secretary" | "side";
 const entries = signal<Entry, true>("ez:entry");
 
 export const entryHandled = (entry: Entry) => entries.read(entry) === true;
@@ -41,3 +41,15 @@ const pages = signal<PageName, Page>("ez:page");
 export const page = pages.read;
 export const usePage = (key: PageName) => useSyncExternalStore(pages.subscribe, () => page(key));
 export const offerPages = (own: Partial<Record<PageName, Page>>) => pages.offer(key => own[key]);
+
+type SideKind = "graph" | "slides";
+export type SideTile = {
+  name: string;
+  icon: string;
+  open(workspaceId: string, agentId?: string): void;
+  Early?: ComponentType<{ workspaceId: string; agentId: string }>;
+};
+const tiles = signal<SideKind, SideTile>("ez:side-tile");
+export const sideTile = tiles.read;
+export const useSideTile = (kind: SideKind) => useSyncExternalStore(tiles.subscribe, () => sideTile(kind));
+export const offerSideTile = (kind: SideKind, tile: SideTile) => tiles.offer(key => key === kind ? tile : undefined);

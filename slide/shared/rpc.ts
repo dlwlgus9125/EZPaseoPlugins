@@ -20,7 +20,11 @@ export const assetRpc = defineRpc({ name: "asset", input: place.extend({ path: z
 export const fontRpc = defineRpc({ name: "font", input: z.object({}), output: z.instanceof(Uint8Array) });
 
 /** 한 번의 손짓에서 나온 고침을 함께 저장한다. 하나라도 before가 어긋나면 아무것도 저장하지 않는다. */
-export const editRpc = defineRpc({ name: "edit", input: place.extend({ slide: slideId, edits: z.array(editSchema).min(1).max(200) }), output: answer });
+// 여러 요소의 위치나 삭제는 하나의 저장과 되돌리기로 처리한다.
+const editBatch = z.array(editSchema).min(1).refine(edits => edits.length <= 200 ||
+  (edits.every(edit => !edit.path.length && (edit.field === "left" || edit.field === "top" || edit.field === "removed")) &&
+    new Set(edits.map(edit => JSON.stringify([edit.el, edit.field]))).size === edits.length));
+export const editRpc = defineRpc({ name: "edit", input: place.extend({ slide: slideId, edits: editBatch, nudgeId: z.string().max(60).optional() }), output: answer });
 /** 바로 앞의 변경을 되돌린다. AI가 고친 것도 된다. baseRev는 화면이 보고 있던 판이고, 그 사이 바뀌었으면 되돌리지 않는다. 누를 때마다 한 판씩 더 뒤로 간다(rev는 그래도 커진다). slide는 되돌려진 쪽이고, 화면은 그 쪽으로 옮겨 보인다. */
 export const undoRpc = defineRpc({ name: "undo", input: place.extend({ baseRev: z.number() }), output: answer.extend({ slide: slideId.nullable() }) });
 

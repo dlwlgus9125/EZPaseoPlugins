@@ -69,11 +69,11 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(assetRpc, ({ dir, name, path: asset }) => readAsset(workspace(dir), name, asset));
   server.handle(fontRpc, () => fontBytes());
-  server.handle(editRpc, async ({ dir, name, slide, edits }, { paseo }) => {
+  server.handle(editRpc, async ({ dir, name, slide, edits, nudgeId }, { paseo }) => {
     await Promise.race([seed(paseo), new Promise(done => setTimeout(done, 3000))]);
     // 다른 대화의 조회가 늦어도 저장을 붙잡지 않는다.
     await Promise.race([Promise.all(eventTurns.values()), new Promise(done => setTimeout(done, 1500))]);
-    return store.edit(dir, name, slide, edits);
+    return store.edit(dir, name, slide, edits, nudgeId);
   });
   server.handle(undoRpc, ({ dir, name, baseRev }) => store.undo(dir, name, baseRev));
   server.handle(noteRpc, ({ dir, name, ...input }) => store.note(dir, name, input));

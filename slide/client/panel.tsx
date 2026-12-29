@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AppState, Keyboard, Platform, StatusBar, Text, View } from "react-native";
-import { useActionScope, useHosts, useRpc, useWorkspace, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { AppState, Keyboard, Platform, Pressable, StatusBar, Text, View } from "react-native";
+import { useActionScope, useHosts, useRpc, useWorkspace, useWorkspaceLayout, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { HtmlFrame, Icon, ScrollView, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { z } from "zod";
+import { currentConversation } from "./kit/active-conversation";
 import { noteSchema, targetSchema, type DeckRow, type DeckView, type Edit, type Note } from "../shared/deck";
 import { assetRpc, dropNoteRpc, editRpc, fontRpc, noteRpc, panelParams, sendRpc, undoRpc } from "../shared/rpc";
 import { imageMime, sendBytes } from "./bytes";
@@ -14,7 +15,7 @@ import { FormSheet } from "./kit/form-sheet";
 import { useKeyboard } from "./kit/keyboard";
 import { Press } from "./kit/press";
 import { pressTarget, radius, type } from "./kit/style";
-import { initialPosition, type PageInput, type PageOutput, type Position, type Scene, type Selection, type Spot } from "./page";
+import { initialPosition, type Arrange, type PageInput, type PageOutput, type Position, type Scene, type Selection, type Spot } from "./page";
 import { html } from "./page.gen";
 
 type Props = PluginWorkspacePanelProps<z.output<typeof panelParams>>;
@@ -23,8 +24,9 @@ type Sheet = "decks" | "colors" | "notes" | { id: string } | { compose: Spot; id
 type Batch = { slide: string; edits: Edit[]; rev?: number };
 type Ledger = { view?: DeckView; missing: boolean; saved: number; batches: Batch[]; lane: Promise<void> };
 const persisted = z.object({
-  name: z.string(), slide: z.string(),
-  position: z.object({ zoom: z.number(), dx: z.number(), dy: z.number(), selected: targetSchema.nullable(),
+  name: z.string(), slide: z.string(), agentId: z.string().optional(),
+  position: z.object({ zoom: z.number(), dx: z.number(), dy: z.number(),
+    selected: z.union([z.array(targetSchema), targetSchema.nullable().transform(target => target ? [target] : [])]),
     draft: z.object({ target: targetSchema, html: z.string(), before: z.string(), active: z.boolean() }).nullable() }),
   memo: z.object({ compose: noteSchema.pick({ target: true, spot: true, about: true }), id: z.string().optional(), text: z.string() }).optional(),
 });
@@ -47,8 +49,25 @@ function Watch({ dir, name, receive, broken }: {
   return null;
 }
 
+type ToolIcon = NonNullable<React.ComponentProps<typeof Icon>["name"]>;
+const arrangement: { how: Arrange; label: string; icon: ToolIcon }[] = [
+  { how: "left", label: "왼쪽", icon: "AlignStartVertical" },
+  { how: "center", label: "가운데", icon: "AlignCenterVertical" },
+  { how: "right", label: "오른쪽", icon: "AlignEndVertical" },
+  { how: "top", label: "위", icon: "AlignStartHorizontal" },
+  { how: "middle", label: "중간", icon: "AlignCenterHorizontal" },
+  { how: "bottom", label: "아래", icon: "AlignEndHorizontal" },
+  { how: "spread-x", label: "가로 간격", icon: "AlignHorizontalSpaceBetween" },
+  { how: "spread-y", label: "세로 간격", icon: "AlignVerticalSpaceBetween" },
+];
+const ordering: typeof arrangement = [
+  { how: "forward", label: "앞으로", icon: "BringToFront" },
+  { how: "backward", label: "뒤로", icon: "SendToBack" },
+];
+const arrangeCell = { width: pressTarget.minWidth, flexShrink: 1 };
+
 function Tool({ theme, label, icon, children, disabled, onPress }: {
-  theme: Theme; label: string; icon?: React.ComponentProps<typeof Icon>["name"]; children?: ReactNode; disabled?: boolean; onPress(): void;
+  theme: Theme; label: string; icon?: ToolIcon; children?: ReactNode; disabled?: boolean; onPress(): void;
 }) {
   const c = theme.colors;
   return <Press accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}
@@ -56,6 +75,20 @@ function Tool({ theme, label, icon, children, disabled, onPress }: {
     face={{ ...pressTarget, alignItems: "center", justifyContent: "center", paddingHorizontal: 7, borderRadius: radius.control, opacity: disabled ? 0.4 : 1 }}>
     {icon ? <Icon name={icon} size={18} color={c.foreground} /> : children}
   </Press>;
+}
+
+function ArrangeTool({ theme, label, icon, disabled, onPress }: {
+  theme: Theme; label: string; icon: ToolIcon; disabled?: boolean; onPress(): void;
+}) {
+  const c = theme.colors;
+  const [focused, setFocused] = useState(false);
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}
+    disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    style={({ pressed }) => ({ minHeight: pressTarget.minHeight, alignItems: "center", justifyContent: "center",
+      borderRadius: radius.control, opacity: disabled ? 0.4 : 1, backgroundColor: pressed ? c.surface2 : undefined,
+      ...(focused && !disabled ? { outlineStyle: "solid", outlineWidth: 2, outlineColor: c.foreground } : {}) })}>
+    <Icon name={icon} size={18} color={c.foreground} />
+  </Pressable>;
 }
 
 export function SlidePanel(props: Props) {
@@ -74,6 +107,7 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   const [updated, update] = useState(0), refresh = () => update(n => n + 1);
   const [ready, setReady] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [arranging, setArranging] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(restored.current?.memo ?? null), [text, setText] = useState(restored.current?.memo?.text ?? "");
   const [problem, setProblem] = useState(""), [broken, setBroken] = useState(false);
   const [sheetError, setSheetError] = useState(""), [saving, setSaving] = useState(false);
@@ -92,13 +126,24 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   const connection = useHosts().find(one => one.serverId === host.id)?.status;
   const current = useRef("");
   const post = (message: PageInput) => frame.current?.postMessage(message);
+  function focusEditor() {
+    if (Platform.OS !== "web") return;
+    const iframe = (box.current as unknown as HTMLElement | null)?.querySelector("iframe");
+    if (!iframe?.getClientRects().length) return;
+    const focused = iframe.ownerDocument.activeElement;
+    if (focused?.matches('input,textarea,select,[role="textbox"]') || (focused as HTMLElement | null)?.isContentEditable) return;
+    iframe.focus({ preventScroll: true });
+    post({ type: "focus" });
+  }
   const lost = useDecks(dir, setRows);
   const state = name ? getLedger(name) : undefined;
   const view = state?.view;
   const active = view?.slides.find(one => one.id === slide) ?? view?.slides[0];
   const key = JSON.stringify([name, active?.id ?? ""]);
   current.current = key;
-  const targetAgent = params.agentId;
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
+  const [openedFrom] = useState(() => restored.current?.agentId ?? currentConversation(workspaceLayout));
+  const targetAgent = params.agentId ?? openedFrom;
   const kept = view?.notes.filter(note => note.state === "kept") ?? [];
   // 끝난 메모의 번호는 마지막으로 보낸 묶음의 것만 자리에 남긴다. 쌓이면 슬라이드를 가린다. 나머지는 목록에 있다.
   const lastSent = view?.notes.reduce((last, note) => note.sentAt && note.sentAt > last ? note.sentAt : last, "") ?? "";
@@ -133,8 +178,8 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   }
   /** 빈 값(undefined)이 하나라도 섞이면 Paseo는 모든 워크스페이스의 탭 배치를 지운다. JSON으로 한 번 돌려 걸러 낸다. */
   function save(next: z.output<typeof persisted>) {
-    record.current = next;
-    tab.setState(JSON.parse(JSON.stringify(next)));
+    record.current = { ...next, agentId: openedFrom };
+    tab.setState(JSON.parse(JSON.stringify(record.current)));
   }
   function persist(route: string, position: Position) {
     const [deck, page] = JSON.parse(route) as [string, string];
@@ -148,6 +193,7 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   function changeDeck(deck: string) {
     post({ type: "finish" });
     setSelection(null);
+    setArranging(false);
     setSheet(null);
     setName(deck);
     const page = restored.current?.name === deck ? restored.current.slide : "";
@@ -173,6 +219,9 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   useEffect(() => {
     if (!front) post({ type: "flush" });
   }, [front]);
+  useEffect(() => {
+    if (ready && !sheet) focusEditor();
+  }, [ready, front, sheet]);
   useEffect(() => {
     const sub = AppState.addEventListener("change", mode => { if (mode !== "active") post({ type: "flush" }); });
     return () => { sub.remove(); clearTimeout(failureTimer.current); };
@@ -261,7 +310,8 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
       refresh();
       ledger.lane = ledger.lane.then(async () => {
         try {
-          const answer = await edit({ dir, name: deck, slide: page, edits: batch.edits });
+          const answer = await edit({ dir, name: deck, slide: page, edits: batch.edits,
+            ...(message.nudgeId ? { nudgeId: message.nudgeId } : {}) });
           if (answer.error) throw Error(answer.error);
           batch.rev = answer.rev;
           ledger.saved = answer.rev;
@@ -277,8 +327,10 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
         }
       });
     } else if (message.type === "state") {
+      const previous = positions.current.get(message.key);
       positions.current.set(message.key, message.position);
       if (message.key === current.current) {
+        if (!message.selection || message.selection.count === 1 && (previous?.selected.length ?? 0) > 1) setArranging(false);
         setSelection(message.selection);
         persist(message.key, message.position);
       }
@@ -290,19 +342,23 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   function go(page: string) {
     post({ type: "finish" });
     setSelection(null);
+    setArranging(false);
     setSlide(page);
+    focusEditor();
   }
   useBack(() => {
     const position = positions.current.get(key);
     if (position?.draft?.active) { post({ type: "finish" }); return true; }
     if (sheet) { setSheet(null); return true; }
-    if (position?.selected) { post({ type: "clear" }); return true; }
+    if (arranging) { setArranging(false); return true; }
+    if (position?.selected.length) { post({ type: "clear" }); return true; }
     if (goBack(workspaceId)) return true;
     if (targetAgent && navigation) { navigation.openAgent({ agentId: targetAgent }); return true; }
     return false;
   });
   function revert() {
     if (!ready || !state || !view || saving || state.batches.length) return;
+    focusEditor();
     setSaving(true);
     const id = ++finishId.current;
     afterFinish.current = { id, run() {
@@ -312,7 +368,8 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
           const baseRev = Math.max(view.rev, state.saved);
           const answer = await undo({ dir, name, baseRev });
           if (answer.error) throw Error(answer.error);
-          if (answer.slide && JSON.parse(current.current)[0] === name) go(answer.slide);
+          const [deck, page] = JSON.parse(current.current) as [string, string];
+          if (answer.slide && deck === name && answer.slide !== page) go(answer.slide);
         } catch (error) { fail(error); }
         finally { setSaving(false); }
       });
@@ -370,6 +427,11 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   const muted = { ...type.caption, color: c.foregroundMuted };
   const button = (labelText: string, onPress: () => void, disabled = false, primary = false) =>
     <Button theme={theme} compact={compact} label={labelText} onPress={onPress} disabled={disabled} variant={primary ? "primary" : "secondary"} />;
+  function editFromTool(message: PageInput) {
+    post(message);
+    focusEditor();
+  }
+  const many = (selection?.count ?? 0) > 1;
   const sheetTitle = sheet === "decks" ? "슬라이드" : sheet === "colors" ? "색" : composing || note ? "메모" : "메모 목록";
   const actions = composing ? <>
     {button("지금 요청", () => saveNote(true), saving || !text.trim() || !targetAgent, true)}
@@ -418,15 +480,25 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     </View>}
     <View style={{ height: 49, flexDirection: "row", justifyContent: "center", alignItems: "center",
       borderTopWidth: selection ? 1 : 0, borderColor: c.border, backgroundColor: selection ? c.surface1 : c.surface0 }}>
-      {selection && <>
-      {selection.fontSize !== null && <>
-        <Tool theme={theme} label="글자 크기 줄이기" onPress={() => post({ type: "font-size", delta: -2 })}><Text style={label}>−</Text></Tool>
+      {selection && arranging ? <>
+        <View style={arrangeCell}>
+          <ArrangeTool theme={theme} label="배치 닫기" icon="ChevronLeft" onPress={() => { setArranging(false); focusEditor(); }} />
+        </View>
+        {(many ? arrangement : [...arrangement.slice(0, 6), ...ordering]).map(({ how, label, icon }, i) =>
+          <View key={how} style={{ ...arrangeCell, marginLeft: i === 3 || i === 6 ? 6 : 0 }}>
+            <ArrangeTool theme={theme} label={label} icon={icon} disabled={many && i >= 6 && selection.count < 3}
+              onPress={() => editFromTool({ type: "arrange", how })} />
+          </View>)}
+      </> : selection && <>
+      {!many && selection.fontSize !== null && <>
+        <Tool theme={theme} label="글자 크기 줄이기" onPress={() => editFromTool({ type: "font-size", delta: -2 })}><Text style={label}>−</Text></Tool>
         <Text style={{ ...label, textAlign: "center", minWidth: 24, fontVariant: ["tabular-nums"] }}>{selection.fontSize}</Text>
-        <Tool theme={theme} label="글자 크기 늘리기" onPress={() => post({ type: "font-size", delta: 2 })}><Text style={label}>+</Text></Tool>
+        <Tool theme={theme} label="글자 크기 늘리기" onPress={() => editFromTool({ type: "font-size", delta: 2 })}><Text style={label}>+</Text></Tool>
         <Tool theme={theme} label="색" icon="Palette" disabled={!selection.colors.length} onPress={() => openSheet("colors")} />
       </>}
-      <Tool theme={theme} label="요소 삭제" icon="Trash2" onPress={() => post({ type: "remove" })} />
-      <Tool theme={theme} label="메모 쓰기" icon="MessageSquare" onPress={() => post({ type: "note" })} />
+      <Tool theme={theme} label="배치" icon="AlignStartVertical" onPress={() => { setArranging(true); focusEditor(); }} />
+      <Tool theme={theme} label="요소 삭제" icon="Trash2" onPress={() => editFromTool({ type: "remove" })} />
+      {!many && <Tool theme={theme} label="메모 쓰기" icon="MessageSquare" onPress={() => post({ type: "note" })} />}
       </>}
     </View>
     {sheet && <FormSheet theme={theme} compact={compact} title={sheetTitle} error={sheetError}

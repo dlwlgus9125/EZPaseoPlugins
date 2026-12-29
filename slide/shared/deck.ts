@@ -1,5 +1,6 @@
 // 슬라이드 한 벌의 모양. 파일은 <작업 폴더>/slides/<이름>/ 에 있고, 파일이 원본이다.
 import { z } from "zod";
+import { readOrder } from "./order";
 
 export const ROOT = "slides";
 /** 폴더 이름. 한글이 되고, 경로를 벗어나는 글자는 안 된다. */
@@ -13,6 +14,8 @@ export type Deck = z.output<typeof deckSchema>;
 /** 쪽 안의 한 자리. el은 맨 위 요소의 data-el, path는 그 요소에서 children(요소만)의 0부터 센 차례로 내려간 길이다. 비면 그 요소 자신이다. */
 export const targetSchema = z.object({ el: z.string().min(1).max(80), path: z.array(z.number().int().min(0)).max(20).default([]) });
 export type Target = z.output<typeof targetSchema>;
+
+export const orderValue = z.string().refine(value => readOrder(value) !== undefined);
 
 const px = z.number().finite(), at = <F extends string, V extends z.ZodType>(field: z.ZodLiteral<F> | z.ZodEnum<{ [K in F]: K }>, value: V) => targetSchema.extend({ field, before: value, after: value });
 /**
@@ -28,6 +31,7 @@ const px = z.number().finite(), at = <F extends string, V extends z.ZodType>(fie
 export const editSchema = z.union([
   at(z.enum(["left", "top", "width", "height", "fontSize"]), px.nullable()),
   at(z.literal("color"), z.string().max(80).nullable()),
+  at(z.literal("order"), orderValue.nullable()),
   at(z.literal("text"), z.string().max(20000)),
   targetSchema.extend({ field: z.literal("removed"), before: z.literal(false), after: z.literal(true) }),
 ]);

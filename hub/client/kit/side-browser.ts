@@ -1,3 +1,4 @@
+// 복사본. 원본은 plugins/kit/side-browser.ts. 고칠 때는 원본을 고치고 node plugins/sync.mjs
 // 앱은 브라우저를 오른쪽 칸에 넣지 못하게 한다. 대화 옆에 세운다.
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 
@@ -10,13 +11,17 @@ export function openBrowserBeside(layout: Layout, workspaceId: string, navigatio
 }) {
   const { agentId, fail } = options, open = navigation?.openBrowser;
   const initial = layout.get(), existing = initial.tabs.find(tab => tab.panelId === "paseo/browser");
-  if (!open || existing) {
-    if (existing) layout.focus(existing.id);
-    return;
-  }
-  if (pending.has(layout)) return;
-  pending.add(layout);
   const chatPane = initial.tabs.find(tab => tab.panelId === "paseo/agent" && tab.params.agentId === agentId)?.paneId ?? initial.focusedPaneId;
+  function reveal(browser: NonNullable<typeof existing>) {
+    if (chatPane && browser.paneId === chatPane) {
+      const other = layout.get().panes.find(pane => pane.kind === "main" && pane.id !== chatPane);
+      layout.move(browser.id, other ? { type: "pane", paneId: other.id } : { type: "split", paneId: chatPane, side: "right" });
+    }
+    layout.focus(browser.id);
+  }
+  if (existing) { reveal(existing); return; }
+  if (!open || pending.has(layout)) return;
+  pending.add(layout);
   let done = false, release = () => {};
   const timeout = setTimeout(() => {
     finish();
@@ -35,13 +40,8 @@ export function openBrowserBeside(layout: Layout, workspaceId: string, navigatio
     if (!browser) return;
     // 탭을 옮길 때도 구독이 울린다.
     release();
-    try {
-      if (chatPane && browser.paneId === chatPane) {
-        const other = state.panes.find(pane => pane.kind === "main" && pane.id !== chatPane);
-        layout.move(browser.id, other ? { type: "pane", paneId: other.id } : { type: "split", paneId: chatPane, side: "right" });
-      }
-      layout.focus(browser.id);
-    } catch (error) { fail(error); }
+    try { reveal(browser); }
+    catch (error) { fail(error); }
     finally { finish(); }
   }
   release = layout.subscribe(place);

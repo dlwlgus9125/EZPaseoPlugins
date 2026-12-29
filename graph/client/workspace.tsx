@@ -1,11 +1,12 @@
 // 새 탭은 일감을 맡긴 대화 하나를 골라 탭에 남긴다.
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { usePaseo, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { usePaseo, useWorkspaceLayout, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { readAgent, type Agent } from "../shared/record";
 import { goBack, useBack } from "./kit/back";
 import { FailureLine } from "./kit/failure-line";
+import { currentConversation } from "./kit/active-conversation";
 import { space, type } from "./kit/style";
 import { GraphPanel } from "./page";
 
@@ -26,9 +27,16 @@ export function WorkspaceGraph(props: Props) {
 function AutoGraph(props: Props) {
   const { workspaceId, tab, theme } = props, paseo = usePaseo();
   const saved = (tab.state as { autoAgent?: string } | undefined)?.autoAgent;
+  const layout = useWorkspaceLayout(workspaceId);
   const [selected, select] = useState(saved), [problem, setProblem] = useState<string>();
   useEffect(() => {
     if (selected !== undefined) return;
+    const chat = currentConversation(layout);
+    if (chat) {
+      tab.setState({ ...tabFields(tab.state), autoAgent: chat });
+      select(chat);
+      return;
+    }
     let alive = true;
     void (async () => {
       const agents: Agent[] = [];
@@ -46,7 +54,7 @@ function AutoGraph(props: Props) {
       select(id);
     })().catch(error => { if (alive) setProblem(String(error)); });
     return () => { alive = false; };
-  }, [paseo, selected, workspaceId, tab.id]);
+  }, [layout, paseo, selected, workspaceId, tab.id]);
   if (selected) {
     const own = { ...tab, setState: (value: Parameters<typeof tab.setState>[0]) =>
       tab.setState({ ...tabFields(value), autoAgent: selected }) };

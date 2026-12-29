@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { parseFragment } from "parse5";
 import { baseCss, FONT } from "../shared/base";
+import { orderAttribute, readOrder, stackOrder } from "../shared/order";
 import type { DeckView } from "../shared/deck";
 import { assetFile } from "./files";
 import { attr, children } from "./html";
@@ -51,7 +52,7 @@ async function document(view: DeckView, slide: string, folder: string) {
   const csp = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
   const inner = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + csp + '">' +
     "<style>@font-face{font-family:" + FONT + ";src:url(data:font/woff2;base64," + fontBase64 + ") format('woff2');font-weight:45 920;font-display:block}" +
-    "html,body{margin:0;overflow:hidden}body>div{display:block;width:" + width + "px;height:" + height + "px}</style>" +
+    "html,body{margin:0;overflow:hidden}body>div{display:block;isolation:isolate;width:" + width + "px;height:" + height + "px}</style>" +
     '<div><template shadowrootmode="open"><style>' + baseCss + "\n" + view.theme + "\n</style>" + html + "</template></div>";
   return inner;
 }
@@ -105,6 +106,10 @@ async function photograph(program: string, profile: string, page: string, [width
     const load = new Promise<void>(done => { loaded = done; });
     await call("Page.navigate", { url: page }, sessionId);
     await Promise.race([failed, load]);
+    const order = await call("Runtime.evaluate", {
+      expression: `(${stackOrder})(document.body.firstElementChild.shadowRoot.querySelector('section[data-slide]'), ${JSON.stringify(orderAttribute)}, (${readOrder}))`,
+    }, sessionId);
+    if (order.exceptionDetails) throw new Error("PNG의 요소 순서를 읽지 못했습니다.");
     const { result } = await call("Runtime.evaluate", { awaitPromise: true, returnByValue: true,
       expression: "Promise.all([...document.fonts].map(one => one.load())).then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done([...document.fonts].every(one => one.status === 'loaded'))))))" }, sessionId) as { result?: { value?: unknown } };
     if (result?.value !== true) throw new Error("글꼴을 읽지 못해 PNG를 찍지 않았습니다.");
