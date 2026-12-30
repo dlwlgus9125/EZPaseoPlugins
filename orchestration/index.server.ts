@@ -11,7 +11,10 @@ import { roleEdits } from "./shared/role-edits";
 /** 이 플러그인만 쓰는 칸. 대화에 마지막으로 보인 지침 카드 */
 const CARD = `${ID}.card`;
 
+import { registerHost } from "./server/kit/host-server";
+
 export default function contribute(server: PluginServerContext) {
+  registerHost(server);
   const note = (what: string) => (error: unknown) => console.error(`[${what}]`, error);
 
   const desk = secretary(server), edits = server.registerSettings(roleEdits);

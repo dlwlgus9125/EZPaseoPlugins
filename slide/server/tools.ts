@@ -15,6 +15,17 @@ export async function directory(paseo: Paseo, agent: { workspaceId?: string | nu
   return space.workspaceDirectory;
 }
 
+async function ownersOf(paseo: Paseo, agent: AgentToolContext["agent"]): Promise<[string, ...string[]]> {
+  const ids = new Set<string>();
+  let parent = agent.parentAgentId;
+  while (parent && parent !== agent.id && !ids.has(parent)) {
+    ids.add(parent);
+    try { parent = (await paseo.agents.ref(parent).refresh())?.agent.labels?.["paseo.parent-agent-id"] ?? null; }
+    catch { break; }
+  }
+  return [agent.id, ...ids];
+}
+
 const edge = z.number().int().min(200).max(4000);
 // 도구의 JSON Schema로 보낼 때 정규식의 Unicode 플래그는 전달되지 않는다.
 const nameInput = z.string().min(1).max(60);
@@ -31,8 +42,11 @@ export function slideTools(store: Store) {
         try {
           deckName.parse(name);
           const dir = await directory(paseo, agent), deck = deckSchema.parse({ v: 1, title, size: [width, height], slides: [] });
-          const { made } = store.start(dir, name, deck), current = store.read(dir, name);
-          store.mark(dir, agent.id, name);
+          const { made } = store.start(dir, name, deck, await ownersOf(paseo, agent));
+          if (!made && !store.owns(dir, agent.id, name)) {
+            return fail("이미 있는 슬라이드 이름입니다. 이어서 하려면 ez_slide_read에 이 이름을 지정해 읽어 주세요. 새로 만들려면 다른 이름을 써 주세요.");
+          }
+          const current = store.read(dir, name);
           return { text: guide + "\n\n" + output({ created: made, folder: current.root, title: current.view?.title,
             size: current.view?.size, slides: current.pages.map(page => page.id), problems: current.problems }) };
         } catch (error) { return fail(error); }
@@ -40,7 +54,7 @@ export function slideTools(store: Store) {
     }),
     defineAgentTool({
       name: "ez_slide_read", title: "슬라이드 읽기",
-      description: "슬라이드 목록이나 한 벌을 읽는다. 쪽을 지정하면 PNG 경로도 돌려준다. keptNotes는 사용자가 모아 두고 아직 보내지 않은 메모라, 대화에서 하라고 하기 전에는 고치지도 끝내지도 않는다.",
+      description: "이름이 없으면 폴더의 슬라이드 전체 목록을 돌려준다. 다른 대화의 슬라이드를 이어서 할 때는 파일을 직접 고치기 전에 이름을 지정해 이 도구로 읽는다. 이때부터 그 대화에도 슬라이드가 보인다. 쪽을 지정하면 PNG 경로도 돌려준다. keptNotes는 사용자가 모아 두고 아직 보내지 않은 메모라, 대화에서 하라고 하기 전에는 고치지도 끝내지도 않는다.",
       input: z.object({ name: nameInput.optional(), slide: slideId.optional() }),
       async execute({ name, slide }, { agent, paseo, signal }) {
         try {
@@ -51,7 +65,7 @@ export function slideTools(store: Store) {
           }
           deckName.parse(name);
           const { root, view, pages, changes, problems } = store.read(dir, name);
-          store.mark(dir, agent.id, name);
+          store.mark(dir, await ownersOf(paseo, agent), name);
           let png: string | undefined;
           if (slide && view) {
             try { png = await capture(view, slide, root, bookPath(dataFolder(), dir, name), signal); }
@@ -70,7 +84,7 @@ export function slideTools(store: Store) {
         try {
           deckName.parse(name);
           const dir = await directory(paseo, agent), result = store.done(dir, name, note, said);
-          store.mark(dir, agent.id, name);
+          store.mark(dir, await ownersOf(paseo, agent), name);
           return { text: output(result) };
         } catch (error) { return fail(error); }
       },

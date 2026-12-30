@@ -16,9 +16,9 @@ import { Cares } from "./cares";
 import { Memories } from "./memories";
 import { Seats } from "./seats";
 
-export function SecretaryScreen({ theme, layout, navigation }: PluginScreenProps) {
+export function SecretaryScreen({ theme, host, layout, navigation }: PluginScreenProps) {
   const c = theme.colors, compact = layout.compact, open = useRpc(openSeat);
-  const handled = useEntryHandled("secretary");
+  const handled = useEntryHandled("secretary", host.id);
   const [picked, setTab] = useState<"chat" | "care" | "memory">("chat"), [items, setItems] = useState<Memory[] | null>(null), [id, setId] = useState<string | null>(null), [problem, setProblem] = useState<string | null>(null), [listing, setListing] = useState(false);
   const tab = handled && picked === "chat" ? "care" : picked;
   const [careRows, setCareRows] = useState<CareRow[] | null>(null);

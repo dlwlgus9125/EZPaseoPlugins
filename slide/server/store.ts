@@ -7,10 +7,11 @@ import { orderAttribute } from "../shared/order";
 import { changed, createDeck, deckFolder, deckRows, message, missing, putText, readDeck, sameFiles, stampOf, workspace, type Files, type Snapshot } from "./files";
 import { editPage, inspect, textOf } from "./html";
 import { bookPath, changeBook, dataFolder, emptyHistory, emptyNotes, historySchema, notesSchema, readBook } from "./journal";
+import { ownership } from "./ownership";
 import { changesOf, recover, releaseNotes, remember, type Cell } from "./protection";
 
 type Notes = ReturnType<typeof emptyNotes>;
-type List = { decks: DeckRow[]; last: Record<string, string> };
+type List = { decks: DeckRow[]; last: string | null };
 type NoteInput = Pick<Note, "slide" | "target" | "spot" | "about" | "text"> & { id?: string };
 type Send = (body: string, messageId: string) => Promise<void>;
 type BookCache<T> = { stamp: string; data: T };
@@ -25,13 +26,14 @@ type State = {
   sending: Set<string>; queue: Promise<unknown>;
   notesCache?: BookCache<Notes>; historyCache?: BookCache<ReturnType<typeof emptyHistory>>;
 };
-type ListState = { listeners: Set<(list: List) => void>; previous?: string; last: Map<string, string> };
+type ListState = { listeners: Set<(list: List) => void>; previous: string };
 const noteFile = "notes.json", historyFile = "history.json", revisionFile = "revision.json";
 const revisionSchema = z.number().int().nonnegative(), emptyRevision = () => 0;
 const deckKey = (dir: string, name: string) => JSON.stringify(process.platform === "win32" ? [dir.toLowerCase(), name.toLowerCase()] : [dir, name]);
 
 export function openStore(home = dataFolder(), now = Date.now) {
-  const states = new Map<string, State>(), lists = new Map<string, ListState>();
+  const states = new Map<string, State>(), lists = new Map<string, Map<string, ListState>>();
+  const owners = ownership(home);
   const turns = new Map<string, { dir: string; token: number }>(), ended = new Set<number>();
   let sequence = 0;
   function state(dir: string, name: string) {
@@ -325,25 +327,26 @@ export function openStore(home = dataFolder(), now = Date.now) {
     return { note, changes: changesOf(one.cells, snap.files).filter(cell => cell.changed), problems: problemsOf(project(one, snap)) };
   }
 
-  function listState(dir: string) {
-    const key = deckKey(dir, "");
-    let one = lists.get(key);
-    if (!one) { one = { listeners: new Set(), last: new Map() }; lists.set(key, one); }
-    return one;
-  }
-  function list(dir: string): List {
-    return { decks: deckRows(dir), last: Object.fromEntries(listState(dir).last) };
-  }
-  function publishList(dir: string, one: ListState) {
-    if (!one.listeners.size) return;
-    const rows = list(dir), serialized = JSON.stringify(rows);
+  function publishList(dir: string, agent: string, one: ListState, decks: DeckRow[]) {
+    const list = owners.list(dir, agent, decks), serialized = JSON.stringify(list);
     if (serialized === one.previous) return;
     one.previous = serialized;
-    for (const listener of one.listeners) listener(rows);
+    for (const listener of one.listeners) listener(list);
   }
-  function mark(dir: string, agent: string, name: string) {
-    const one = listState(dir);
-    one.last.set(agent, name); publishList(dir, one);
+  function mark(dir: string, agents: readonly string[], name: string) {
+    dir = workspace(dir);
+    for (const agent of agents) owners.mark(dir, agent, name);
+    updateLists(dir, agents);
+  }
+  function updateLists(dir: string, agents?: readonly string[]) {
+    const subscriptions = lists.get(deckKey(dir, ""));
+    if (!subscriptions) return;
+    try {
+      const decks = deckRows(dir);
+      for (const [agent, one] of subscriptions) {
+        if (!agents || agents.includes(agent)) publishList(dir, agent, one, decks);
+      }
+    } catch (error) { console.error("[슬라이드 목록]", message(error)); }
   }
 
   function poll() {
@@ -359,8 +362,11 @@ export function openStore(home = dataFolder(), now = Date.now) {
     for (const token of ended) if (!liveTokens.has(token)) ended.delete(token);
   }
   function pollLists() {
-    for (const [key, one] of lists) {
-      try { publishList(JSON.parse(key)[0], one); } catch (error) { console.error("[슬라이드 목록]", message(error)); }
+    for (const [key, subscriptions] of lists) {
+      try {
+        const dir: string = JSON.parse(key)[0], decks = deckRows(dir);
+        for (const [agent, one] of subscriptions) publishList(dir, agent, one, decks);
+      } catch (error) { console.error("[슬라이드 목록]", message(error)); }
     }
   }
   const timers = [setInterval(poll, 80), setInterval(pollLists, 1000)];
@@ -369,10 +375,20 @@ export function openStore(home = dataFolder(), now = Date.now) {
   return {
     edit, undo, note, drop, send, done, poll,
     close() { timers.forEach(timer => clearInterval(timer)); },
-    list(dir: string) { return list(workspace(dir)); },
-    mark(dir: string, agent: string, name: string) { mark(workspace(dir), agent, name); },
-    start(dir: string, name: string, deck: Deck) {
+    list(dir: string) { return { decks: deckRows(workspace(dir)) }; },
+    mark,
+    owns(dir: string, agent: string, name: string) { return owners.has(workspace(dir), agent, name); },
+    start(dir: string, name: string, deck: Deck, agents?: readonly [string, ...string[]]) {
       const one = state(dir, name), made = createDeck(one.dir, one.name, deck);
+      if (agents && !made && !owners.has(one.dir, agents[0], one.name)) return { made, view: null };
+      if (made && agents && owners.replace(one.dir, agents[0], one.name)) {
+        one.snapshot = one.partial = undefined;
+        one.cells = [];
+      }
+      if (made && agents) {
+        for (const agent of agents) owners.mark(one.dir, agent, one.name);
+        updateLists(one.dir);
+      }
       // AI가 폴더를 치우고 다시 만들어도 메모와 되돌리기, 직접 고친 것은 남는다.
       refresh(one);
       return { made, view: one.view };
@@ -393,14 +409,25 @@ export function openStore(home = dataFolder(), now = Date.now) {
       one.listeners.add(listener); listener(one.view);
       return () => { one.listeners.delete(listener); if (!one.listeners.size) one.historyCache = one.notesCache = undefined; };
     },
-    watchList(dir: string, listener: (list: List) => void) {
+    watchList(dir: string, agent: string, listener: (list: List) => void) {
       dir = workspace(dir);
-      const one = listState(dir);
-      if (one.previous === undefined) one.previous = JSON.stringify(list(dir));
-      one.listeners.add(listener); listener(JSON.parse(one.previous));
-      return () => { one.listeners.delete(listener); if (!one.listeners.size) one.previous = undefined; };
+      const key = deckKey(dir, "");
+      let subscriptions = lists.get(key);
+      if (!subscriptions) { subscriptions = new Map(); lists.set(key, subscriptions); }
+      let one = subscriptions.get(agent);
+      if (!one) {
+        one = { listeners: new Set(), previous: JSON.stringify(owners.list(dir, agent, deckRows(dir))) };
+        subscriptions.set(agent, one);
+      }
+      one.listeners.add(listener);
+      listener(JSON.parse(one.previous));
+      return () => {
+        one.listeners.delete(listener);
+        if (!one.listeners.size && subscriptions.get(agent) === one) subscriptions.delete(agent);
+        if (!subscriptions.size && lists.get(key) === subscriptions) lists.delete(key);
+      };
     },
-    watchingLists() { return [...lists.values()].filter(one => one.listeners.size).length; },
+    watchingLists() { return lists.size; },
     begin(dir: string, id: string) {
       if (!turns.has(id)) turns.set(id, { dir: workspace(dir), token: ++sequence });
     },

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Keyboard, Platform, Pressable, StatusBar, Text, View } from "react-native";
 import { useActionScope, useHosts, useRpc, useWorkspace, useWorkspaceLayout, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { HtmlFrame, Icon, ScrollView, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { z } from "zod";
-import { currentConversation } from "./kit/active-conversation";
+import { observeConversation, openingDeck, panelConversation } from "./conversation";
+import { conversation } from "./kit/active-conversation";
 import { noteSchema, targetSchema, type DeckRow, type DeckView, type Edit, type Note } from "../shared/deck";
 import { assetRpc, dropNoteRpc, editRpc, fontRpc, noteRpc, panelParams, sendRpc, undoRpc } from "../shared/rpc";
 import { imageMime, sendBytes } from "./bytes";
@@ -22,7 +23,7 @@ type Props = PluginWorkspacePanelProps<z.output<typeof panelParams>>;
 type Theme = Props["theme"];
 type Sheet = "decks" | "colors" | "notes" | { id: string } | { compose: Spot; id?: string };
 type Batch = { slide: string; edits: Edit[]; rev?: number };
-type Ledger = { view?: DeckView; missing: boolean; saved: number; batches: Batch[]; lane: Promise<void> };
+type Ledger = { observed?: number; saved: number; batches: Batch[]; lane: Promise<void> };
 const persisted = z.object({
   name: z.string(), slide: z.string(), agentId: z.string().optional(),
   position: z.object({ zoom: z.number(), dx: z.number(), dy: z.number(),
@@ -30,19 +31,45 @@ const persisted = z.object({
     draft: z.object({ target: targetSchema, html: z.string(), before: z.string(), active: z.boolean() }).nullable() }),
   memo: z.object({ compose: noteSchema.pick({ target: true, spot: true, about: true }), id: z.string().optional(), text: z.string() }).optional(),
 });
+type SavedPage = z.output<typeof persisted>;
+type Memo = SavedPage["memo"];
+type Session = {
+  page?: SavedPage;
+  positions: Map<string, Position>;
+  ledgers: Map<string, Ledger>;
+  watching?: string;
+  memoBusy?: boolean;
+  memoError?: string;
+  redraw?(): void;
+  reject?(route: string, edits: Edit[], error: unknown): void;
+  updateMemo?(memo: Memo): void;
+};
+const savedTab = z.object({ active: z.string(), sessions: z.record(z.string(), persisted) });
+type Rows = { decks: DeckRow[]; last: string | null };
 /** 닫은 시트의 적던 메모. 탭을 닫았다 다시 열어도 앱이 켜져 있는 동안 남는다. */
 const memoDrafts = new Map<string, string>();
 const noteState = { kept: "모아 둠", sent: "보냄", done: "완료" };
 let fontBytes: Promise<Uint8Array> | undefined;
 
-function Watch({ dir, name, receive, broken }: {
-  dir: string; name: string; receive(view: DeckView | null, first: boolean): void; broken(value: boolean): void;
+function Watch({ dir, name, agentId, receive, broken }: {
+  dir: string; name: string; agentId: string; receive(view: DeckView | null, first: boolean): void; broken(value: boolean): void;
 }) {
   const seen = useRef(-1);
-  const lost = useDeck(dir, name, (view, attempt) => {
+  const lost = useDeck(dir, name, agentId, (view, attempt) => {
     const first = seen.current !== attempt;
     seen.current = attempt;
     receive(view, first);
+    broken(false);
+  });
+  useEffect(() => { if (lost) broken(true); }, [lost]);
+  return null;
+}
+
+function WatchList({ dir, agentId, receive, broken }: {
+  dir: string; agentId: string; receive(list: Rows): void; broken(value: boolean): void;
+}) {
+  const lost = useDecks(dir, agentId, list => {
+    receive(list);
     broken(false);
   });
   useEffect(() => { if (lost) broken(true); }, [lost]);
@@ -93,36 +120,78 @@ function ArrangeTool({ theme, label, icon, disabled, onPress }: {
 
 export function SlidePanel(props: Props) {
   const dir = useWorkspace(props.workspaceId, item => item.directory);
-  return dir ? <EditorPanel key={dir} {...props} dir={dir} /> : null;
+  return dir ? <ConversationPanel key={JSON.stringify([dir, props.tab.id])} {...props} dir={dir} /> : null;
 }
 
-function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, layout: { compact }, navigation }: Props & { dir: string }) {
+function ConversationPanel(props: Props & { dir: string }) {
+  const { tab, workspaceId, params, revision } = props;
+  const [restored] = useState(() => savedTab.safeParse(tab.state).data);
+  const [pages] = useState(() => {
+    const legacy = persisted.safeParse(tab.state).data;
+    return new Map<string, SavedPage>(Object.entries(restored?.sessions ??
+      (legacy?.agentId ? { [legacy.agentId]: legacy } : {})));
+  });
+  const layout = useWorkspaceLayout(workspaceId);
+  const target = useWorkspaceLayout(workspaceId, state => {
+    observeConversation(layout);
+    return panelConversation(layout, restored?.active, params.agentId, conversation(state));
+  }) ?? "";
+  const [mounted, setMounted] = useState(target);
+  const [sessions] = useState(() => new Map<string, Session>());
+  let session = sessions.get(mounted);
+  if (!session) {
+    session = { page: pages.get(mounted), positions: new Map(), ledgers: new Map() };
+    sessions.set(mounted, session);
+  }
+  const current = useRef(target);
+  current.current = target;
+  function save(agent: string, page?: SavedPage) {
+    if (page) pages.set(agent, page);
+    // 저장에 undefined가 섞이면 Paseo가 모든 워크스페이스의 탭 배치를 지운다.
+    tab.setState(JSON.parse(JSON.stringify({ active: current.current, sessions: Object.fromEntries(pages) })));
+  }
+  useLayoutEffect(() => { save(target); }, [target]);
+
+  // 응답을 기다리는 동안에도 다음 대화의 편집기를 함께 띄우지 않는다.
+  return <EditorPanel key={mounted} {...props} targetAgent={mounted} visible={mounted === target} session={session}
+    requested={mounted === target && (!params.agentId || params.agentId === mounted) ? params.name : undefined}
+    onSave={page => save(mounted, page)} onRetired={() => setMounted(current.current)} />;
+}
+
+function EditorPanel({ dir, workspaceId, requested, revision, session, targetAgent, visible, onSave, onRetired, theme, host, layout: { compact }, navigation }: Props & {
+  dir: string; targetAgent: string; visible: boolean; session: Session; requested?: string; onSave(page: SavedPage): void; onRetired(): void;
+}) {
   const c = theme.colors;
   const edit = useRpc(editRpc), undo = useRpc(undoRpc), asset = useRpc(assetRpc), font = useRpc(fontRpc);
   const putNote = useRpc(noteRpc), dropNote = useRpc(dropNoteRpc), sendNotes = useRpc(sendRpc);
-  const restored = useRef(persisted.safeParse(tab.state).data);
-  const [rows, setRows] = useState<{ decks: DeckRow[]; last: Record<string, string> }>();
-  const [name, setName] = useState(restored.current?.name ?? "");
-  const [slide, setSlide] = useState(restored.current?.slide ?? "");
+  const restored = useRef(session.page);
+  const [rows, setRows] = useState<Rows | undefined>(() => targetAgent ? undefined : { decks: [], last: null });
+  const [selectedName, setName] = useState("");
+  const name = rows?.decks.some(row => row.name === selectedName) ? selectedName : "";
+  const [slide, setSlide] = useState("");
   const [updated, update] = useState(0), refresh = () => update(n => n + 1);
   const [ready, setReady] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [arranging, setArranging] = useState(false);
-  const [sheet, setSheet] = useState<Sheet | null>(restored.current?.memo ?? null), [text, setText] = useState(restored.current?.memo?.text ?? "");
+  const [sheet, setSheet] = useState<Sheet | null>(null), [text, setText] = useState("");
   const [problem, setProblem] = useState(""), [broken, setBroken] = useState(false);
-  const [sheetError, setSheetError] = useState(""), [saving, setSaving] = useState(false);
+  const [listBroken, setListBroken] = useState(false);
+  const [reverting, setReverting] = useState(false);
+  const saving = reverting || session.memoBusy;
   const [frameWidth, setFrameWidth] = useState(0);
   const frame = useRef<HtmlFrameHandle>(null), epoch = useRef(0), seen = useRef(0);
   // 뜨는 동안의 바탕도 앱의 색이다. 바뀌면 프레임을 다시 띄우므로 처음 한 번만 정한다.
   const [first] = useState(() => html.replace(/--surface:[^;]+/, "--surface:" + c.surface0));
   const box = useRef<View>(null), keyboard = useKeyboard();
   const finishId = useRef(0), afterFinish = useRef<{ id: number; run(): void } | null>(null);
-  const ledgers = useRef(new Map<string, Ledger>());
-  const positions = useRef(new Map<string, Position>());
+  const retiring = useRef<{ id: number; run(): void } | null>(null);
+  const views = useRef(new Map<string, DeckView>());
+  const missingView = useRef(false);
+  const { positions } = session;
   const lastRoute = useRef(""), lastPersisted = useRef("");
   const launch = useRef(-1), failureTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const memoDraft = useRef(memoDrafts), record = useRef(restored.current);
-  const front = !!useActionScope("front");
+  const memoDraft = useRef(memoDrafts);
+  const front = !!useActionScope("front", { active: visible });
   const connection = useHosts().find(one => one.serverId === host.id)?.status;
   const current = useRef("");
   const post = (message: PageInput) => frame.current?.postMessage(message);
@@ -135,39 +204,38 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     iframe.focus({ preventScroll: true });
     post({ type: "focus" });
   }
-  const lost = useDecks(dir, setRows);
   const state = name ? getLedger(name) : undefined;
-  const view = state?.view;
+  const view = views.current.get(name);
   const active = view?.slides.find(one => one.id === slide) ?? view?.slides[0];
   const key = JSON.stringify([name, active?.id ?? ""]);
   current.current = key;
-  const workspaceLayout = useWorkspaceLayout(workspaceId);
-  const [openedFrom] = useState(() => restored.current?.agentId ?? currentConversation(workspaceLayout));
-  const targetAgent = params.agentId ?? openedFrom;
   const kept = view?.notes.filter(note => note.state === "kept") ?? [];
   // 끝난 메모의 번호는 마지막으로 보낸 묶음의 것만 자리에 남긴다. 쌓이면 슬라이드를 가린다. 나머지는 목록에 있다.
   const lastSent = view?.notes.reduce((last, note) => note.sentAt && note.sentAt > last ? note.sentAt : last, "") ?? "";
 
   function getLedger(deck: string) {
-    let ledger = ledgers.current.get(deck);
+    let ledger = session.ledgers.get(deck);
     if (!ledger) {
-      ledger = { batches: [], missing: false, saved: 0, lane: Promise.resolve() };
-      ledgers.current.set(deck, ledger);
+      ledger = { batches: [], saved: 0, lane: Promise.resolve() };
+      session.ledgers.set(deck, ledger);
     }
     return ledger;
   }
   function trim(ledger: Ledger) {
-    ledger.batches = ledger.batches.filter(batch => batch.rev === undefined || !ledger.view || batch.rev > ledger.view.rev);
+    ledger.batches = ledger.batches.filter(batch => batch.rev === undefined || ledger.observed === undefined || batch.rev > ledger.observed);
   }
   function receive(next: DeckView | null, first: boolean) {
     const ledger = getLedger(name);
-    ledger.missing = !next;
-    if (next && (first || !ledger.view || next.rev >= ledger.view.rev)) {
+    missingView.current = !next;
+    if (next && (first || ledger.observed === undefined || next.rev >= ledger.observed)) {
       // 연결을 다시 건 첫 판을 기준으로 삼고 이전 연결에서 확인한 저장을 비운다.
-      if (first && ledger.view && next.rev < ledger.view.rev) ledger.batches = ledger.batches.filter(batch => batch.rev === undefined);
-      ledger.view = next;
+      if (first && ledger.observed !== undefined && next.rev < ledger.observed) {
+        ledger.batches = ledger.batches.filter(batch => batch.rev === undefined);
+      }
+      views.current.set(name, next);
+      ledger.observed = next.rev;
       trim(ledger);
-    }
+    } else if (!next) views.current.delete(name);
     refresh();
   }
   function fail(reason: unknown) {
@@ -176,15 +244,14 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     clearTimeout(failureTimer.current);
     failureTimer.current = setTimeout(() => setProblem(""), 3400);
   }
-  /** 빈 값(undefined)이 하나라도 섞이면 Paseo는 모든 워크스페이스의 탭 배치를 지운다. JSON으로 한 번 돌려 걸러 낸다. */
-  function save(next: z.output<typeof persisted>) {
-    record.current = { ...next, agentId: openedFrom };
-    tab.setState(JSON.parse(JSON.stringify(record.current)));
+  function save(next: SavedPage) {
+    session.page = next;
+    onSave(next);
   }
   function persist(route: string, position: Position) {
     const [deck, page] = JSON.parse(route) as [string, string];
     if (!deck || !page) return;
-    const next = { ...(record.current?.name === deck ? record.current : {}), name: deck, slide: page, position };
+    const next = { ...(session.page?.name === deck ? session.page : {}), name: deck, slide: page, position };
     const packed = JSON.stringify(next);
     if (lastPersisted.current === packed) return;
     lastPersisted.current = packed;
@@ -196,31 +263,62 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     setArranging(false);
     setSheet(null);
     setName(deck);
-    const page = restored.current?.name === deck ? restored.current.slide : "";
-    setSlide(page);
+    setSlide("");
     setBroken(false);
   }
   useEffect(() => {
-    if (!rows || launch.current === revision) return;
-    const prior = launch.current < 0;
+    if (!rows || !visible || !rows.decks.length) return;
+    if (launch.current === revision && name) return;
+    const first = launch.current < 0;
+    const saved = first ? restored.current : undefined;
     launch.current = revision;
-    const wanted = params.name ?? rows.last[targetAgent ?? ""] ?? rows.decks[0]?.name ?? "";
-    const saved = restored.current;
-    if (prior && saved?.name && !params.name && rows.decks.some(row => row.name === saved.name)) {
-      positions.current.set(JSON.stringify([saved.name, saved.slide]), saved.position);
-      return;
+    const wanted = openingDeck(rows.decks, requested, saved?.name ?? name, rows.last);
+    if (wanted === name) return;
+    changeDeck(wanted);
+    if (saved?.name === wanted) {
+      const route = JSON.stringify([saved.name, saved.slide]);
+      if (!positions.has(route)) positions.set(route, saved.position);
+      setSlide(saved.slide);
+      setSheet(session.page?.memo ?? null);
+      setText(session.page?.memo?.text ?? "");
     }
-    if (wanted !== name) changeDeck(wanted);
-  }, [rows, revision]);
-  const available = rows?.decks[0]?.name;
+  }, [rows, revision, name, visible, requested]);
+  useLayoutEffect(() => {
+    if (!visible || !name) return;
+    session.watching = name;
+    return () => {
+      session.watching = undefined;
+      const ledger = getLedger(name);
+      ledger.batches = ledger.batches.filter(batch => batch.rev === undefined);
+      ledger.observed = undefined;
+    };
+  }, [visible, name]);
+  useLayoutEffect(() => {
+    if (visible) return;
+    if (!frame.current || !ready) { onRetired(); return; }
+    const id = ++finishId.current;
+    const timer = setTimeout(() => {
+      // 프레임이 응답하지 않으면 마지막으로 받은 글을 같은 저장 순서에 넣고 프레임을 닫는다.
+      const route = current.current, position = positions.get(route), draft = position?.draft;
+      if (position && draft && draft.active && draft.html !== draft.before && draft.html.length <= 20_000) {
+        const edit: Edit = { ...draft.target, field: "text", before: draft.before, after: draft.html };
+        const submitted = { ...position, draft: { ...draft, before: draft.html, active: false } };
+        positions.set(route, submitted);
+        persist(route, submitted);
+        queueEdit(route, [edit]);
+      }
+      retiring.current = null;
+      onRetired();
+    }, 500);
+    retiring.current = { id, run: () => { clearTimeout(timer); onRetired(); } };
+    post({ type: "finish", request: id });
+    return () => { clearTimeout(timer); retiring.current = null; };
+  }, [visible]);
   useEffect(() => {
-    if (!name && available) changeDeck(available);
-  }, [available, name]);
+    if (visible && !front) post({ type: "flush" });
+  }, [front, visible]);
   useEffect(() => {
-    if (!front) post({ type: "flush" });
-  }, [front]);
-  useEffect(() => {
-    if (ready && !sheet) focusEditor();
+    if (ready && front && !sheet) focusEditor();
   }, [ready, front, sheet]);
   useEffect(() => {
     const sub = AppState.addEventListener("change", mode => { if (mode !== "active") post({ type: "flush" }); });
@@ -233,7 +331,7 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
       key, size: view?.size ?? [1280, 720], html: active?.html ?? null, theme: view?.theme ?? "", assets, seen: seen.current,
       notes: view?.notes.filter(note => note.slide === active?.id && (note.state !== "done" || note.sentAt === lastSent)) ?? [],
       edits: state?.batches.filter(batch => batch.slide === active?.id).flatMap(batch => batch.edits) ?? [],
-      problem: active?.problems[0] ?? view?.problems[0] ?? (state?.missing ? "슬라이드 폴더가 사라졌습니다."
+      problem: active?.problems[0] ?? view?.problems[0] ?? (missingView.current ? "슬라이드 폴더가 사라졌습니다."
         : rows && !rows.decks.length ? "슬라이드가 없습니다."
         : view && !active ? "쪽이 없습니다." : ""),
     };
@@ -246,7 +344,7 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     if (!ready) return;
     const changed = lastRoute.current !== scene.key;
     lastRoute.current = scene.key;
-    const position = positions.current.get(scene.key) ?? initialPosition;
+    const position = positions.get(scene.key) ?? initialPosition;
     post(changed ? { type: "scene", scene, restore: position } : { type: "scene", scene });
     if (changed) persist(scene.key, position);
   }, [ready, scene]);
@@ -268,15 +366,61 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   function openSheet(next: Sheet | null) {
     post({ type: "finish" });
     if (composing) Keyboard.dismiss();
-    setSheetError("");
+    session.memoError = "";
     setSheet(next);
   }
-  function draftKey(spot: Spot, id?: string) { return JSON.stringify([dir, key, id ?? spot.target ?? spot.spot]); }
+  function draftKey(spot: Spot, id?: string) { return JSON.stringify([dir, targetAgent, key, id ?? spot.target ?? spot.spot]); }
   function compose({ target, spot, about }: Spot, note?: Note) {
     const place = { target, spot, about };
     setText(memoDraft.current.get(draftKey(place, note?.id)) ?? note?.text ?? "");
     openSheet({ compose: place, id: note?.id });
   }
+  function queueEdit(route: string, edits: Edit[], nudgeId?: string) {
+    const [deck, page] = JSON.parse(route) as [string, string];
+    if (!deck || !page) return;
+    const ledger = getLedger(deck), batch: Batch = { slide: page, edits };
+    ledger.batches.push(batch);
+    session.redraw?.();
+    ledger.lane = ledger.lane.then(async () => {
+      try {
+        const answer = await edit({ dir, name: deck, agentId: targetAgent, slide: page, edits, ...(nudgeId ? { nudgeId } : {}) });
+        if (answer.error) throw Error(answer.error);
+        batch.rev = answer.rev;
+        ledger.saved = answer.rev;
+        if (session.watching === deck) trim(ledger);
+        else ledger.batches = ledger.batches.filter(item => item !== batch);
+      } catch (error) {
+        ledger.batches = ledger.batches.filter(item => item !== batch);
+        const position = positions.get(route);
+        const draft = position?.draft;
+        const rejected = edits.find(one => one.field === "text" && (!draft || one.after === draft.html));
+        if (position && rejected?.field === "text") {
+          const { el, path, before, after } = rejected;
+          const kept = { ...position, draft: { target: { el, path }, before, html: after, active: false } };
+          positions.set(route, kept);
+          if (session.page?.name === deck && session.page.slide === page) persist(route, kept);
+        }
+        session.reject?.(route, edits, error);
+      } finally {
+        session.redraw?.();
+      }
+    });
+  }
+
+  useLayoutEffect(() => {
+    session.redraw = refresh;
+    session.reject = (route, edits, error) => {
+      if (route !== current.current) return;
+      edits.forEach(edit => post({ type: "rejected", key: route, edit }));
+      fail(error);
+    };
+    session.updateMemo = memo => {
+      setSheet(memo ?? null);
+      if (memo) setText(memo.text);
+    };
+    return () => { session.redraw = session.reject = session.updateMemo = undefined; };
+  }, [session]);
+
   function onMessage(raw: unknown) {
     const message = raw as PageOutput;
     if (message.type === "ready") {
@@ -288,12 +432,14 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     if (message.type === "finished") {
       const action = afterFinish.current;
       if (action?.id === message.request) { afterFinish.current = null; action.run(); }
+      const drain = retiring.current;
+      if (drain?.id === message.request) { retiring.current = null; drain.run(); }
       return;
     }
     if (message.type === "asset") {
       const version = epoch.current;
       const [deck] = JSON.parse(message.key) as [string];
-      void asset({ dir, name: deck, path: message.path }).then(bytes => {
+      void asset({ dir, name: deck, agentId: targetAgent, path: message.path }).then(bytes => {
         if (epoch.current === version) {
           if (!bytes.length) post({ type: "asset-error", key: message.key });
           else sendBytes(post, message.key, bytes, imageMime(message.path));
@@ -302,33 +448,11 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
       return;
     }
     if (message.type === "edit") {
-      const [deck, page] = JSON.parse(message.key) as [string, string];
-      if (!deck || !page) return;
-      const ledger = getLedger(deck), batch: Batch = { slide: page, edits: message.edits };
       seen.current = Math.max(seen.current, message.id);
-      ledger.batches.push(batch);
-      refresh();
-      ledger.lane = ledger.lane.then(async () => {
-        try {
-          const answer = await edit({ dir, name: deck, slide: page, edits: batch.edits,
-            ...(message.nudgeId ? { nudgeId: message.nudgeId } : {}) });
-          if (answer.error) throw Error(answer.error);
-          batch.rev = answer.rev;
-          ledger.saved = answer.rev;
-          trim(ledger);
-        } catch (error) {
-          ledger.batches = ledger.batches.filter(item => item !== batch);
-          if (message.key === current.current) {
-            batch.edits.forEach(one => post({ type: "rejected", key: message.key, edit: one }));
-            fail(error);
-          }
-        } finally {
-          refresh();
-        }
-      });
+      queueEdit(message.key, message.edits, message.nudgeId);
     } else if (message.type === "state") {
-      const previous = positions.current.get(message.key);
-      positions.current.set(message.key, message.position);
+      const previous = positions.get(message.key);
+      positions.set(message.key, message.position);
       if (message.key === current.current) {
         if (!message.selection || message.selection.count === 1 && (previous?.selected.length ?? 0) > 1) setArranging(false);
         setSelection(message.selection);
@@ -347,7 +471,8 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     focusEditor();
   }
   useBack(() => {
-    const position = positions.current.get(key);
+    if (!visible) return false;
+    const position = positions.get(key);
     if (position?.draft?.active) { post({ type: "finish" }); return true; }
     if (sheet) { setSheet(null); return true; }
     if (arranging) { setArranging(false); return true; }
@@ -359,7 +484,7 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   function revert() {
     if (!ready || !state || !view || saving || state.batches.length) return;
     focusEditor();
-    setSaving(true);
+    setReverting(true);
     const id = ++finishId.current;
     afterFinish.current = { id, run() {
       void state.lane.then(async () => {
@@ -371,19 +496,20 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
           const [deck, page] = JSON.parse(current.current) as [string, string];
           if (answer.slide && deck === name && answer.slide !== page) go(answer.slide);
         } catch (error) { fail(error); }
-        finally { setSaving(false); }
+        finally { setReverting(false); }
       });
     } };
     post({ type: "finish", request: id });
   }
 
   async function memoAction(run: () => Promise<void>) {
-    if (saving) return;
-    setSaving(true);
-    setSheetError("");
+    if (saving || session.memoBusy) return;
+    session.memoBusy = true;
+    session.memoError = "";
+    refresh();
     try { await run(); }
-    catch (error) { setSheetError(error instanceof Error ? error.message : String(error)); }
-    finally { setSaving(false); }
+    catch (error) { session.memoError = error instanceof Error ? error.message : String(error); }
+    finally { session.memoBusy = false; session.redraw?.(); }
   }
   async function dispatch(ids: string[]) {
     if (!targetAgent) throw Error("요청을 보낼 대화가 없습니다.");
@@ -394,9 +520,9 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
   const composing = sheet && typeof sheet === "object" && "compose" in sheet ? sheet : null;
   // 메모를 적는 채로 앱이 내려가도 다시 열면 그 칸이 이어진다.
   useEffect(() => {
-    if (!record.current || !composing && !record.current.memo) return;
+    if (!name || session.page?.name !== name || !composing && !session.page.memo) return;
     lastPersisted.current = "";
-    save({ ...record.current, memo: composing ? { ...composing, text } : undefined });
+    save({ ...session.page, memo: composing ? { ...composing, text } : undefined });
   }, [composing, text]);
   function saveNote(now: boolean) {
     if (!active || !composing || !text.trim()) return;
@@ -404,24 +530,30 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
       const answer = await putNote({ dir, name, slide: note?.slide ?? active.id, id: composing.id, ...composing.compose, text: text.trim() });
       if (answer.error || !answer.note) throw Error(answer.error ?? "메모를 저장하지 못했습니다.");
       const saved = answer.note;
+      const changeMemo = (memo: Memo) => {
+        const page = session.page;
+        if (page?.name !== name || page.slide !== active.id || page.memo?.text !== text || page.memo?.id !== composing.id) return;
+        save({ ...page, memo });
+        session.updateMemo?.(memo);
+      };
       const id = draftKey(composing.compose, composing.id);
       if (now) {
         try { await dispatch([saved.id]); }
         catch (error) {
-          setSheet({ compose: composing.compose, id: saved.id });
+          changeMemo({ compose: composing.compose, id: saved.id, text });
           memoDraft.current.set(draftKey(composing.compose, saved.id), text);
           memoDraft.current.delete(id);
           throw error;
         }
       }
       memoDraft.current.delete(id);
-      Keyboard.dismiss();
-      setSheet(null);
+      if (session.updateMemo) Keyboard.dismiss();
+      changeMemo(undefined);
     });
   }
   const index = view?.slides.findIndex(one => one.id === active?.id) ?? -1;
-  const disconnected = connection === "offline" || connection === "error" || broken || lost;
-  const notice = problem || (state?.missing && active ? "슬라이드 폴더가 사라졌습니다." : disconnected ? "연결이 끊겼습니다." : "");
+  const disconnected = connection === "offline" || connection === "error" || broken || listBroken;
+  const notice = problem || (missingView.current && active ? "슬라이드 폴더가 사라졌습니다." : disconnected ? "연결이 끊겼습니다." : "");
   const title = view?.title ?? rows?.decks.find(deck => deck.name === name)?.title ?? "슬라이드";
   const label = { ...type.label, color: c.foreground };
   const muted = { ...type.caption, color: c.foregroundMuted };
@@ -447,8 +579,9 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
         setSheet(now => now === sheet ? "notes" : now);
       }), saving)}
     </> : null;
-  return <View testID="slide-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface0 }}>
-    {!!name && <Watch key={name} dir={dir} name={name} receive={receive} broken={setBroken} />}
+  return <View testID="slide-panel" style={{ display: visible ? "flex" : "none", flex: 1, minHeight: 0, backgroundColor: c.surface0 }}>
+    {visible && !!targetAgent && <WatchList dir={dir} agentId={targetAgent} receive={setRows} broken={setListBroken} />}
+    {visible && !!name && <Watch key={name} dir={dir} name={name} agentId={targetAgent} receive={receive} broken={setBroken} />}
     <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, borderBottomColor: c.border, borderBottomWidth: 1 }}>
       <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
         {(rows?.decks.length ?? 0) > 1
@@ -468,11 +601,12 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
     </View>
     <View ref={box} style={{ flex: 1, minHeight: 0, marginHorizontal: Platform.OS === "android" ? 20 : 0 }}
       onLayout={event => setFrameWidth(event.nativeEvent.layout.width)}>
-      <ScrollView horizontal scrollEnabled={false} bounces={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}
+      {!!name ? <ScrollView horizontal scrollEnabled={false} bounces={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}
         contentContainerStyle={{ width: frameWidth || "100%", height: "100%" }}>
         <HtmlFrame ref={frame} html={first} fill scrollEnabled={false} testID="slide-editor"
           onMessage={onMessage} onError={error => fail(error.message || "편집 화면을 불러오지 못했습니다.")} />
-      </ScrollView>
+      </ScrollView> : rows && !rows.decks.length && <Text style={{ position: "absolute", top: "45%", alignSelf: "center",
+        fontSize: 13, lineHeight: 19, paddingVertical: 4, color: c.foreground }}>슬라이드가 없습니다.</Text>}
     </View>
     {!!notice && <View pointerEvents="none" style={{ position: "absolute", top: 55, left: 16, right: 16, alignItems: "center" }}>
       <Text accessibilityLiveRegion="polite" style={{ ...muted, textAlign: "center", paddingVertical: 5,
@@ -501,8 +635,8 @@ function EditorPanel({ dir, workspaceId, params, revision, tab, theme, host, lay
       {!many && <Tool theme={theme} label="메모 쓰기" icon="MessageSquare" onPress={() => post({ type: "note" })} />}
       </>}
     </View>
-    {sheet && <FormSheet theme={theme} compact={compact} title={sheetTitle} error={sheetError}
-      onClose={() => { if (!saving) openSheet(null); }} actions={actions}>
+    {visible && !!name && sheet && <FormSheet theme={theme} compact={compact} title={sheetTitle} error={session.memoError}
+      onClose={() => { if (visible && !saving) openSheet(null); }} actions={actions}>
       {composing ? <Field key={draftKey(composing.compose, composing.id)} accessibilityLabel="메모" autoFocus multiline maxLength={4000}
         placeholder="메모" value={text} onChangeText={value => { memoDraft.current.set(draftKey(composing.compose, composing.id), value); setText(value); }}
         placeholderTextColor={c.foregroundMuted} style={{ minHeight: 96, color: c.foreground, textAlignVertical: "top" }} />

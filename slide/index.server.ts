@@ -7,7 +7,10 @@ import { fontBytes } from "./server/png";
 import { openStore } from "./server/store";
 import { directory, slideTools, type Paseo } from "./server/tools";
 
+import { registerHost } from "./server/kit/host-server";
+
 export default function contribute(server: PluginServerContext) {
+  registerHost(server);
   const store = openStore(), tools = slideTools(store);
   const report = (error: unknown) => console.error("[슬라이드]", message(error));
   let ready: Promise<void> | undefined;
@@ -62,17 +65,22 @@ export default function contribute(server: PluginServerContext) {
     void seed(paseo);
   });
 
-  server.handle(decksSubscription, ({ dir }, { push }) => store.watchList(dir, list => { void push(list).catch(report); }));
-  server.handle(deckSubscription, ({ dir, name }, { push, paseo }) => {
+  server.handle(decksSubscription, ({ dir, agentId }, { push }) => store.watchList(dir, agentId, list => { void push(list).catch(report); }));
+  server.handle(deckSubscription, ({ dir, name, agentId }, { push, paseo }) => {
+    if (!store.owns(dir, agentId, name)) { void push({ view: null }).catch(report); return; }
     void seed(paseo);
-    return store.watch(dir, name, view => { void push({ view }).catch(report); });
+    return store.watch(dir, name, view => {
+      void push({ view: store.owns(dir, agentId, name) ? view : null }).catch(report);
+    });
   });
-  server.handle(assetRpc, ({ dir, name, path: asset }) => readAsset(workspace(dir), name, asset));
+  server.handle(assetRpc, ({ dir, name, agentId, path: asset }) =>
+    store.owns(dir, agentId, name) ? readAsset(workspace(dir), name, asset) : new Uint8Array());
   server.handle(fontRpc, () => fontBytes());
-  server.handle(editRpc, async ({ dir, name, slide, edits, nudgeId }, { paseo }) => {
+  server.handle(editRpc, async ({ dir, name, agentId, slide, edits, nudgeId }, { paseo }) => {
     await Promise.race([seed(paseo), new Promise(done => setTimeout(done, 3000))]);
     // 다른 대화의 조회가 늦어도 저장을 붙잡지 않는다.
     await Promise.race([Promise.all(eventTurns.values()), new Promise(done => setTimeout(done, 1500))]);
+    if (!store.owns(dir, agentId, name)) return { error: "이 대화에서 다루는 슬라이드가 아닙니다.", rev: 0 };
     return store.edit(dir, name, slide, edits, nudgeId);
   });
   server.handle(undoRpc, ({ dir, name, baseRev }) => store.undo(dir, name, baseRev));
@@ -81,12 +89,12 @@ export default function contribute(server: PluginServerContext) {
   server.handle(sendRpc, ({ dir, name, ids, agentId }, { paseo }) => store.send(dir, name, ids, async (text, messageId) => {
     const ref = paseo.agents.ref(agentId), entry = await ref.refresh();
     if (!entry) throw new Error("대화를 찾을 수 없습니다.");
-    if (entry.agent.archivedAt) throw new Error("보관된 대화라 보내지 않았습니다. 다른 대화에서 EZSlide를 눌러 보내 주세요.");
+    if (entry.agent.archivedAt) throw new Error("보관된 대화라 보내지 않았습니다. 다른 대화에서 이 슬라이드를 이어서 해 달라고 말해 주세요.");
     const target = workspace(await directory(paseo, entry.agent));
     if (path.relative(workspace(dir), target)) throw new Error("같은 워크스페이스의 대화에서 보내 주세요.");
     try { await ref.send(text, { messageId, activeTurnBehavior: "queue" }); }
     catch (error) {
-      if (/archived/i.test(message(error))) throw new Error("보관된 대화라 보내지 않았습니다. 다른 대화에서 EZSlide를 눌러 보내 주세요.");
+      if (/archived/i.test(message(error))) throw new Error("보관된 대화라 보내지 않았습니다. 다른 대화에서 이 슬라이드를 이어서 해 달라고 말해 주세요.");
       throw error;
     }
   }));

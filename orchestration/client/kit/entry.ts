@@ -1,55 +1,44 @@
 // 복사본. 원본은 plugins/kit/entry.ts. 고칠 때는 원본을 고치고 node plugins/sync.mjs
 // 입구를 맡은 곳을 묻고, 화면을 가진 쪽에는 칸 안에 그릴 부품을 받는다.
 import { useSyncExternalStore, type ComponentType } from "react";
-import { DeviceEventEmitter } from "react-native";
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
-
-function signal<T, Answer>(name: string) {
-  const ask = `${name}:ask`, changed = `${name}:changed`;
-  type Question = { key: T; answer?: Answer };
-  return {
-    read(key: T) {
-      const question: Question = { key };
-      DeviceEventEmitter.emit(ask, question);
-      return question.answer;
-    },
-    subscribe(update: () => void) {
-      const listener = DeviceEventEmitter.addListener(changed, update);
-      return () => listener.remove();
-    },
-    offer(answer: (key: T) => Answer | undefined) {
-      const listener = DeviceEventEmitter.addListener(ask, (question: Question) => {
-        question.answer ??= answer(question.key);
-      });
-      DeviceEventEmitter.emit(changed);
-      return () => { listener.remove(); DeviceEventEmitter.emit(changed); };
-    },
-  };
-}
+import { useHosts, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { hostSignal, type InstallationHost } from "./host-signal";
 
 type Entry = "graph" | "slides" | "day" | "secretary" | "side";
-const entries = signal<Entry, true>("ez:entry");
+const entries = hostSignal<Entry, true | "pending">("entry");
 
-export const entryHandled = (entry: Entry) => entries.read(entry) === true;
-export const useEntryHandled = (entry: Entry) => useSyncExternalStore(entries.subscribe, () => entryHandled(entry));
-export const handleEntries = (owned: readonly Entry[]) => entries.offer(entry => owned.includes(entry) ? true : undefined);
+export const entryState = entries.read;
+export const subscribeEntries = entries.subscribe;
+export const entryHandled = (entry: Entry, hostId: string, onlyHost = false) => {
+  const state = entryState(entry, hostId, onlyHost ? "lookup" : undefined);
+  return state === true || state === "pending" && entry !== "side";
+};
+export function useEntryHandled(entry: Entry, hostId: string) {
+  const hosts = useHosts(), onlyHost = hosts.length === 1 && hosts[0].serverId === hostId;
+  return useSyncExternalStore(subscribeEntries, () => entryHandled(entry, hostId, onlyHost));
+}
+export const handleEntries = (owned: readonly Entry[], host: InstallationHost) => {
+  const handles = (entry: Entry) => owned.includes(entry) ? true : undefined;
+  // In a single-host client, even an installation still looking up its host is local.
+  return entries.offer(host, handles, entry => handles(entry) ? "pending" : undefined);
+};
 
 /** 화면을 가진 쪽이 칸 안에 그릴 부품을 내준다. 여는 자리는 받은 쪽이 정한다. */
 export type Page = ComponentType<{ theme: PluginScreenProps["theme"]; compact: boolean }>;
 type PageName = "day" | "care-memory";
-const pages = signal<PageName, Page>("ez:page");
+const pages = hostSignal<PageName, Page>("page");
 export const page = pages.read;
-export const usePage = (key: PageName) => useSyncExternalStore(pages.subscribe, () => page(key));
-export const offerPages = (own: Partial<Record<PageName, Page>>) => pages.offer(key => own[key]);
+export const usePage = (key: PageName, hostId: string, when?: "after-startup") => useSyncExternalStore(pages.subscribe, () => page(key, hostId, when));
+export const offerPages = (own: Partial<Record<PageName, Page>>, host: InstallationHost) => pages.offer(host, key => own[key]);
 
 type SideKind = "graph" | "slides";
 export type SideTile = {
   name: string;
   icon: string;
   open(workspaceId: string, agentId?: string): void;
-  Early?: ComponentType<{ workspaceId: string; agentId: string }>;
+  Early?: ComponentType<{ hostId: string; workspaceId: string; agentId: string }>;
 };
-const tiles = signal<SideKind, SideTile>("ez:side-tile");
+const tiles = hostSignal<SideKind, SideTile>("side-tile");
 export const sideTile = tiles.read;
-export const useSideTile = (kind: SideKind) => useSyncExternalStore(tiles.subscribe, () => sideTile(kind));
-export const offerSideTile = (kind: SideKind, tile: SideTile) => tiles.offer(key => key === kind ? tile : undefined);
+export const useSideTile = (kind: SideKind, hostId: string, when?: "after-startup") => useSyncExternalStore(tiles.subscribe, () => sideTile(kind, hostId, when));
+export const offerSideTile = (kind: SideKind, tile: SideTile, host: InstallationHost) => tiles.offer(host, key => key === kind ? tile : undefined);

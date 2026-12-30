@@ -15,14 +15,14 @@ function useRetry(status: string, attempt: number, retry: (next: number) => void
   return broken;
 }
 
-/** 작업 폴더의 슬라이드 목록. 끊겨 있으면 true를 돌려준다. */
-export function useDecks(dir: string, receive: (list: { decks: DeckRow[]; last: Record<string, string> }) => void) {
-  const [attempt, retry] = useState(0), input = { dir, attempt };
+/** 그 대화의 슬라이드 목록. 끊겨 있으면 true를 돌려준다. */
+export function useDecks(dir: string, agentId: string, receive: (list: { decks: DeckRow[]; last: string | null }) => void) {
+  const [attempt, retry] = useState(0), input = { dir, agentId, attempt };
   return useRetry(useSubscription(decksSubscription, input, receive).status, attempt, retry);
 }
 
 /** 한 벌. attempt가 바뀐 뒤의 첫 판은 새로 이어진 것이다. */
-export function useDeck(dir: string, name: string, receive: (view: DeckView | null, attempt: number) => void) {
-  const [attempt, retry] = useState(0), input = { dir, name, attempt };
+export function useDeck(dir: string, name: string, agentId: string, receive: (view: DeckView | null, attempt: number) => void) {
+  const [attempt, retry] = useState(0), input = { dir, name, agentId, attempt };
   return useRetry(useSubscription(deckSubscription, input, ({ view }) => receive(view, attempt)).status, attempt, retry);
 }

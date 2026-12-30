@@ -1,6 +1,7 @@
 // 복사본. 원본은 plugins/kit/side-migration.ts. 고칠 때는 원본을 고치고 node plugins/sync.mjs
 import type { PluginClientContext, PluginLayoutTab, PluginWorkspaceLayout as Layout } from "@getpaseo/plugin/client";
-import { entryHandled } from "./entry";
+import { entryState, subscribeEntries } from "./entry";
+import type { InstallationHost } from "./host-signal";
 import { restoreStock } from "./side-stock";
 import { watchLayouts } from "./workspace-layouts";
 
@@ -38,7 +39,7 @@ export function closeLaunchers(layout: Layout, tabs: readonly PluginLayoutTab[])
 export function watchSideLayouts(client: PluginClientContext, options: {
   observe?: (layout: Layout) => void;
   retired?: (tab: PluginLayoutTab) => boolean;
-}) {
+}, owner: InstallationHost) {
   return watchLayouts(client, layout => {
     let updating = false;
     const closing = new Set<string>();
@@ -50,7 +51,9 @@ export function watchSideLayouts(client: PluginClientContext, options: {
         options.observe?.(layout);
         const tabs = layout.get().tabs;
         closing.forEach(id => { if (!tabs.some(tab => tab.id === id)) closing.delete(id); });
-        if (entryHandled("side")) return;
+        const hostId = typeof owner === "string" ? owner : owner.read();
+        // Wait before closing tabs while an installation may still claim them.
+        if (!hostId || entryState("side", hostId, "lookup")) return;
         const old = tabs.filter(tab => !closing.has(tab.id) && (legacyTile(tab) ||
           (tab.panelId.endsWith("/tiles") && tab.params.at === "tiles") || options.retired?.(tab)));
         if (!old.length) return;
@@ -59,6 +62,8 @@ export function watchSideLayouts(client: PluginClientContext, options: {
       } finally { updating = false; }
     }
     sync();
-    return layout.subscribe(sync);
+    const unwatch = layout.subscribe(sync), unsubscribe = subscribeEntries(sync);
+    const unbind = typeof owner === "string" ? undefined : owner.subscribe(sync);
+    return () => { unbind?.(); unwatch(); unsubscribe(); };
   });
 }

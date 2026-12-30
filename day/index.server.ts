@@ -9,7 +9,10 @@ import { settingSchema, tidy } from "./shared/ledger";
 import { allow, markedRole, type Guide } from "./shared/record";
 import { changeRpc, daySubscription, readRpc, settingRpc, wakeRpc } from "./shared/rpc";
 
+import { registerHost } from "./server/kit/host-server";
+
 export default function contribute(server: PluginServerContext) {
+  registerHost(server);
   const note = (what: string) => (error: unknown) => console.error(`[${what}]`, error);
   const store = openStore(), brief = briefing(store), tools = dayTools(store, paseo => brief.start(paseo, false));
 

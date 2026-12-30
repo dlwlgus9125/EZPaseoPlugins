@@ -40,13 +40,13 @@ function openSideThere(client: Client, workspaceId: string, agentId: string, ope
 }
 
 /** 프로젝트의 그래프는 지금 보던 워크스페이스 탭 배치로 연다. */
-export function openGraph(client: Client, navigation: Navigation, agent: Agent, compact: boolean) {
+export function openGraph(client: Client, navigation: Navigation, agent: Agent, compact: boolean, hostId: string) {
   if (!agent.workspaceId) return;
   const layout = client.workspaceLayout(agent.workspaceId);
   layout.open({ panelId: "paseo/agent", params: { agentId: agent.id } });
   if (!navigation) { showGraph(layout, agent.id); return; }
   navigation?.openWorkspace({ workspaceId: agent.workspaceId });
-  leaveTo(client, agent.workspaceId, compact ? { panel: "projects" } : undefined);
+  leaveTo(client, agent.workspaceId, compact ? { panel: "projects", hostId } : undefined);
   openSideThere(client, agent.workspaceId, agent.id, target => showGraph(target, agent.id));
 }
 
@@ -58,14 +58,14 @@ function showGraph(layout: Layout, agentId: string | undefined) {
 }
 
 type ListProps = {
-  client: Client; workspaceId: string; /** 오른쪽 칸의 타일은 그 워크스페이스에서 보던 대화를 고른다 */ agentId: string | undefined;
+  client: Client; hostId: string; workspaceId: string; /** 오른쪽 칸의 타일은 그 워크스페이스에서 보던 대화를 고른다 */ agentId: string | undefined;
   navigation?: Navigation; compact: boolean;
 };
 
-function useChoices({ client, workspaceId, agentId, navigation, compact }: ListProps) {
+function useChoices({ client, hostId, workspaceId, agentId, navigation, compact }: ListProps) {
   const paseo = usePaseo(), toast = useToast(), busy = useRef(false), mounted = useRef(true);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const graph = useSideTile("graph"), slides = useSideTile("slides");
+  const graph = useSideTile("graph", hostId), slides = useSideTile("slides", hostId);
   const shown = { graph, slides, terminal: true, files: true, browser: !!navigation?.openBrowser };
   async function select(choice: Choice) {
     if (busy.current) return;
@@ -85,7 +85,7 @@ function useChoices({ client, workspaceId, agentId, navigation, compact }: ListP
         if (browser) layout.focus(browser.id);
         else openBrowserBeside(layout, workspaceId, navigation, { agentId, fail: error => toast.error(String(error)) });
         if (browser) navigation?.openWorkspace({ workspaceId });
-        if (agentId) leaveTo(client, workspaceId, compact ? { talk: agentId } : undefined);
+        if (agentId) leaveTo(client, workspaceId, compact ? { talk: agentId, hostId } : undefined);
         return;
       }
       const open = (target: Layout) => {
@@ -104,7 +104,7 @@ function useChoices({ client, workspaceId, agentId, navigation, compact }: ListP
         }
       };
       if (agentId && navigation) {
-        leaveTo(client, workspaceId, compact ? { talk: agentId } : undefined);
+        leaveTo(client, workspaceId, compact ? { talk: agentId, hostId } : undefined);
         navigation.openWorkspace({ workspaceId });
         openSideThere(client, workspaceId, agentId, open);
       } else open(layout);
@@ -121,7 +121,7 @@ export function EmbeddedTiles({ theme, onWorkspace, ...props }: Embedded) {
   return <TileGrid theme={theme} testID="talk-tiles" tiles={[...choices.map(([id, name, icon]) => ({ name, icon, testID: `side-tile-${id}`, open: () => void select(id) })), ...(onWorkspace ? [{ name: "작업 공간에서 열기", icon: "SquareArrowOutUpRight", open: onWorkspace }] : [])]} />;
 }
 
-export function EarlyGraph(props: { workspaceId: string; agentId: string }) {
-  const Early = useSideTile("graph")?.Early;
+export function EarlyGraph(props: { hostId: string; workspaceId: string; agentId: string }) {
+  const Early = useSideTile("graph", props.hostId)?.Early;
   return Early ? <Early {...props} /> : null;
 }

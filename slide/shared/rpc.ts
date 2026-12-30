@@ -3,19 +3,20 @@ import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { deckName, deckRowSchema, deckViewSchema, editSchema, noteSchema, slideId, targetSchema } from "./deck";
 
-/** 탭이 받는 것. 워크스페이스에 탭은 하나이고(identity 없음) 단추를 누른 대화가 agentId가 된다. name이 없으면 last[agentId], 그것도 없으면 맨 앞의 슬라이드. */
+/** 탭이 받는 것. 워크스페이스에 탭은 하나이고(identity 없음) 단추를 누른 대화가 agentId가 된다. 열 이름은 그 대화의 목록에서 확인한다. */
 export const panelParams = z.object({ agentId: z.string().optional(), name: z.string().optional() });
 
 const place = z.object({ dir: z.string().min(1), name: deckName });
+const ownedPlace = place.extend({ agentId: z.string().min(1) });
 /** error가 null이 아니면 저장하지 않은 것이다. 화면은 그 글을 그대로 보이고, 적던 글은 버리지 않는다. rev는 이 일이 끝난 뒤의 판이다. */
 const answer = z.object({ error: z.string().nullable(), rev: z.number() });
 
-/** 이 폴더의 슬라이드 목록. 처음 한 번, 그 뒤로 바뀔 때마다. 최근에 고친 것이 앞이다. last는 대화가 도구로 마지막에 다룬 슬라이드(대화 id → 이름)다. */
-export const decksSubscription = defineSubscription({ name: "decks", input: z.object({ dir: z.string().min(1) }), event: z.object({ decks: z.array(deckRowSchema), last: z.record(z.string(), deckName) }) });
+/** 이 대화에서 다룬 슬라이드 목록. last는 도구로 마지막에 다룬 슬라이드 이름이다. */
+export const decksSubscription = defineSubscription({ name: "decks", input: z.object({ dir: z.string().min(1), agentId: z.string().min(1) }), event: z.object({ decks: z.array(deckRowSchema), last: deckName.nullable() }) });
 /** 한 벌. 처음 한 번, 그 뒤로 바뀔 때마다 통째로. 폴더가 사라지면 view가 null. */
-export const deckSubscription = defineSubscription({ name: "deck", input: place, event: z.object({ view: deckViewSchema.nullable() }) });
+export const deckSubscription = defineSubscription({ name: "deck", input: ownedPlace, event: z.object({ view: deckViewSchema.nullable() }) });
 /** 그림의 바이트. path는 쪽의 data-asset에 적힌 "assets/…" */
-export const assetRpc = defineRpc({ name: "asset", input: place.extend({ path: z.string() }), output: z.instanceof(Uint8Array) });
+export const assetRpc = defineRpc({ name: "asset", input: ownedPlace.extend({ path: z.string() }), output: z.instanceof(Uint8Array) });
 /** 플러그인이 싣는 글꼴(woff2). 앱을 켠 동안 한 번만 받는다. */
 export const fontRpc = defineRpc({ name: "font", input: z.object({}), output: z.instanceof(Uint8Array) });
 
@@ -24,7 +25,7 @@ export const fontRpc = defineRpc({ name: "font", input: z.object({}), output: z.
 const editBatch = z.array(editSchema).min(1).refine(edits => edits.length <= 200 ||
   (edits.every(edit => !edit.path.length && (edit.field === "left" || edit.field === "top" || edit.field === "removed")) &&
     new Set(edits.map(edit => JSON.stringify([edit.el, edit.field]))).size === edits.length));
-export const editRpc = defineRpc({ name: "edit", input: place.extend({ slide: slideId, edits: editBatch, nudgeId: z.string().max(60).optional() }), output: answer });
+export const editRpc = defineRpc({ name: "edit", input: ownedPlace.extend({ slide: slideId, edits: editBatch, nudgeId: z.string().max(60).optional() }), output: answer });
 /** 바로 앞의 변경을 되돌린다. AI가 고친 것도 된다. baseRev는 화면이 보고 있던 판이고, 그 사이 바뀌었으면 되돌리지 않는다. 누를 때마다 한 판씩 더 뒤로 간다(rev는 그래도 커진다). slide는 되돌려진 쪽이고, 화면은 그 쪽으로 옮겨 보인다. */
 export const undoRpc = defineRpc({ name: "undo", input: place.extend({ baseRev: z.number() }), output: answer.extend({ slide: slideId.nullable() }) });
 

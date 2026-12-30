@@ -4,10 +4,10 @@ import { ComposerPill } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { useEntryHandled } from "./kit/entry";
 
-type Props = Pick<PluginComposerPillItemProps, "agentId"> & { open(): void };
+type Props = Pick<PluginComposerPillItemProps, "agentId"> & { hostId: string; open(): void };
 
 export function GraphPill(props: Props) {
-  return useEntryHandled("graph") ? null : <AvailablePill {...props} />;
+  return useEntryHandled("graph", props.hostId) ? null : <AvailablePill {...props} />;
 }
 
 function AvailablePill({ agentId, open }: Props) {

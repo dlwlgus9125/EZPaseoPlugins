@@ -23,10 +23,10 @@ export function SidebarCount({ theme }: { theme: Theme }) {
 }
 
 /** 다른 플러그인의 화면. 가진 쪽이 부품을 내주면 칸 안에 그린다. */
-export function OwnPage({ theme, compact, name }: { theme: Theme; compact: boolean; name: "day" | "care-memory" }) { const Page = usePage(name); return Page ? <Page theme={theme} compact={compact} /> : null; }
+export function OwnPage({ theme, compact, name, hostId }: { theme: Theme; compact: boolean; hostId: string; name: "day" | "care-memory" }) { const Page = usePage(name, hostId); return Page ? <Page theme={theme} compact={compact} /> : null; }
 
-export function Tiles({ theme, waiting, onOpen }: { theme: Theme; waiting: number; onOpen(panel: Panel): void }) {
-  const day = !!usePage("day"), care = !!usePage("care-memory");
+export function Tiles({ theme, waiting, onOpen, hostId }: { theme: Theme; waiting: number; hostId: string; onOpen(panel: Panel): void }) {
+  const day = !!usePage("day", hostId), care = !!usePage("care-memory", hostId);
   return <TileGrid theme={theme} testID="hub-tiles" tiles={[
     { name: panelName.inbox, icon: "Inbox", count: waiting, open: () => onOpen("inbox") },
     { name: panelName.projects, icon: "Briefcase", open: () => onOpen("projects") },

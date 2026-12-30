@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { usePaseo, type PluginClientContext } from "@getpaseo/plugin/client";
 import { worldOf, type Entry, type World } from "../../shared/record";
 
-type Paseo = PluginClientContext["paseo"];
+type Paseo = Pick<PluginClientContext["paseo"], "agents">;
 // @getpaseo/client에서 바로 가져오면 플러그인만 받은 쪽에서 찾지 못해 설치가 안 된다.
 type PaseoAgentListResult = Awaited<ReturnType<Paseo["agents"]["list"]>>;
 type PaseoAgentUpdate = Parameters<Parameters<Paseo["agents"]["subscribe"]>[0]>[0];
@@ -17,10 +17,10 @@ const feeds = new WeakMap<object, Feed>();
 const PAGE = 100;
 const filter = { includeBackground: true };
 
-function publish(feed: Feed) {
+function publish(feed: Feed, notify = true) {
   const entries = [...feed.entries.values(), ...[...feed.archived.entries()].flatMap(([id, entry]) => feed.entries.has(id) ? [] : [entry])];
   feed.world = worldOf(entries);
-  feed.listeners.forEach(run => run());
+  if (notify) feed.listeners.forEach(run => run());
 }
 
 function apply(entries: Map<string, Entry>, update: PaseoAgentUpdate, previous?: Entry) {
@@ -72,7 +72,7 @@ function open(paseo: Paseo, feed: Feed) {
     } catch (error) {
       if (!alive || pending !== changes) return;
       pending = null;
-      if (feed.world) { for (const update of changes.values()) apply(feed.entries, update); publish(feed); }
+      if (feed.world) { for (const update of changes.values()) apply(feed.entries, update); publish(feed, false); }
       fail(error);
     }
   }
@@ -114,16 +114,52 @@ async function past(paseo: Paseo, feed: Feed, run: string) {
   } catch (error) { runs.delete(run); throw error; }
 }
 
+const newFeed = (): Feed => ({ world: null, failed: null, entries: new Map(), archived: new Map(), listeners: new Set(), runs: new Set() });
+
+function feedFor(paseo: Paseo) {
+  let feed = feeds.get(paseo as object); if (!feed) feeds.set(paseo as object, feed = newFeed());
+  return feed;
+}
+
+function observe(paseo: Paseo, feed: Feed, changed: () => void) {
+  feed.listeners.add(changed);
+  if (!feed.stop) feed.stop = open(paseo, feed); else changed();
+  return () => {
+    feed.listeners.delete(changed);
+    if (feed.listeners.size) return;
+    feed.stop?.(); feed.stop = undefined; feed.world = null; feed.failed = null;
+    feed.entries.clear(); feed.archived.clear(); feed.runs = new Set();
+  };
+}
+
+/** A screen can observe a borrowed host API for as long as it displays that host's count. */
+export function watchWorld(paseo: Paseo, update: (world: World) => void) {
+  const feed = newFeed();
+  let timer: ReturnType<typeof setTimeout> | undefined, delay = 500;
+  function start() {
+    feed.stop?.();
+    feed.stop = open(paseo, feed);
+  }
+  feed.listeners.add(() => {
+    if (feed.failed) {
+      if (!timer) {
+        timer = setTimeout(() => { timer = undefined; start(); }, delay);
+        delay = Math.min(delay * 2, 4000);
+      }
+      return;
+    }
+    clearTimeout(timer); timer = undefined; delay = 500;
+    if (feed.world) update(feed.world);
+  });
+  start();
+  return () => { clearTimeout(timer); feed.stop?.(); };
+}
+
 function useFeed<T>(select: (feed: Feed) => T) {
   const paseo = usePaseo();
-  let feed = feeds.get(paseo as object); if (!feed) feeds.set(paseo as object, feed = { world: null, failed: null, entries: new Map(), archived: new Map(), listeners: new Set(), runs: new Set() });
-  const mine = feed, [, update] = useState(() => select(mine));
-  useEffect(() => {
-    const changed = () => update(() => select(mine));
-    mine.listeners.add(changed); if (!mine.stop) mine.stop = open(paseo, mine); else changed();
-    return () => { mine.listeners.delete(changed); if (!mine.listeners.size) { mine.stop?.(); mine.stop = undefined; mine.world = null; mine.failed = null; mine.entries.clear(); mine.archived.clear(); mine.runs = new Set(); } };
-  }, [paseo, mine, select]);
-  return { paseo, feed };
+  const mine = feedFor(paseo), [, update] = useState(() => select(mine));
+  useEffect(() => observe(paseo, mine, () => update(() => select(mine))), [paseo, mine, select]);
+  return { paseo, feed: mine };
 }
 
 /** 여러 화면이 같은 구독을 쓰고, 고른 값이 같으면 다시 그리지 않는다. */
