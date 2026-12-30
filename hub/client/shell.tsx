@@ -13,8 +13,8 @@ import { Glyph, type GlyphName } from "./ring/glyph";
 const panelWidth = (width: number, wide: boolean) => wide ? width : Math.min(width, width >= 1260 ? 520 : 400);
 const square = { ...pressTarget, alignItems: "center", justifyContent: "center", borderRadius: radius.control } as const;
 
-export function Shell({ theme, compact, ring, title, tools, panel, onPanel, page, sheet, onMenu, children }: {
-  theme: PluginScreenProps["theme"]; compact: boolean; /** 큰 링이 보이지 않을 때 머리에 두는 작은 링 */ ring: ReactNode; /** 지금 보는 대화. 비서면 비다 */ title: string | null; /** 그 대화에 쓰는 단추 */ tools: ReactNode; /** 열린 장. 닫혀 있으면 비다 */ panel: Panel | null; onPanel(panel: Panel | null): void; page: ReactNode;
+export function Shell({ theme, compact, ring, title, channels, tools, panel, onPanel, page, sheet, onMenu, children }: {
+  theme: PluginScreenProps["theme"]; compact: boolean; /** 큰 링이 보이지 않을 때 머리에 두는 작은 링 */ ring: ReactNode; /** 보고 있는 채널이거나, 그 밖의 대화 */ title: { text: string; big: boolean }; /** 왼쪽 칸이 없을 때 머리에 두는 채널. 채널의 대화를 보는 중이면 제목을 대신한다 */ channels: ReactNode; /** 그 대화에 쓰는 단추 */ tools: ReactNode; /** 열린 장. 닫혀 있으면 비다 */ panel: Panel | null; onPanel(panel: Panel | null): void; page: ReactNode;
   /** 자세히. 넓은 화면은 칸을 덮고, 휴대폰은 아래에서 올라온다 */ sheet: ReactNode; onMenu(): void; children: ReactNode;
 }) {
   const c = theme.colors, still = useReduceMotion(), foreground = useForeground(), scope = useRef(createMotionScope()).current;
@@ -30,11 +30,11 @@ export function Shell({ theme, compact, ring, title, tools, panel, onPanel, page
   }, [compact, width, share, still, foreground, size]);
   const icon = (label: string, name: GlyphName, act: () => void) => <Press accessibilityRole="button" accessibilityLabel={label} onPress={act} pressedColor={c.surface2} focusColor={c.foreground} face={square}><Glyph name={name} color={c.foreground} size={22} /></Press>;
   const name = panel ?? last.current.panel, body = panel ? page : moving ? last.current.page : null, covered = shown && (compact || wide);
-  const over = compact && panel && panel !== "tiles", head = over ? panelName[panel] : compact && panel ? "비서" : title ?? "비서";
+  const over = compact && panel && panel !== "tiles", head = over ? panelName[panel] : compact && panel || channels && title.big ? null : title.text;
   return <MotionContext.Provider value={scope}><View style={{ flex: 1, backgroundColor: c.surface0 }}>
     <View testID="hub-header" style={{ minHeight: 64, paddingHorizontal: space[12], paddingVertical: space[8], gap: space[8], flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderColor: c.border }}>
       {icon("메뉴", "menu", onMenu)}{ring}
-      <View style={{ flex: 1, minWidth: 0 }}>{(!compact || !ring || head !== "비서") && <Text accessibilityRole="header" numberOfLines={1} style={{ ...(head === "비서" ? type.title : type.heading), color: c.foreground }}>{head}</Text>}</View>
+      {channels}{(!channels || head) && <View style={{ flex: 1, minWidth: 0 }}>{head && <Text accessibilityRole="header" numberOfLines={1} style={{ ...(!over && title.big ? type.title : type.heading), color: c.foreground }}>{head}</Text>}</View>}
       {compact && panel ? null : tools}
       <Press testID="hub-panel-button" accessibilityRole="button" accessibilityLabel={shown ? "오른쪽 칸 닫기" : "오른쪽 칸 열기"} accessibilityState={{ expanded: shown }} onPress={() => onPanel(shown ? null : "tiles")} pressedColor={c.surface2} focusColor={c.foreground} face={{ ...square, backgroundColor: shown ? c.surface2 : "transparent" }}><Icon name={compact && panel ? "X" : "PanelRight"} size={20} color={c.foreground} /></Press>
     </View>

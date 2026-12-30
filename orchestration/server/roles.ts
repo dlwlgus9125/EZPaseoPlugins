@@ -1,6 +1,6 @@
 // 대화의 역할과 번호를 정하고, 그 역할의 글을 만든다.
 import { createHash } from "node:crypto";
-import { markedRole, roleName, ROLES, type Guide, type Role } from "../shared/record";
+import { markedRole, roleName, ROLES, type Channel, type Guide, type Role } from "../shared/record";
 import { edited, type LineEdits } from "../shared/role-edits";
 import { plainText, roleTexts } from "../shared/roles.gen";
 
@@ -27,9 +27,18 @@ export function seatFor(id: string, labels: Record<string, string>, metadata: Re
 export const roleOfPrompt = markedRole;
 
 /** 역할 글 끝에 번호를 붙인다. 번호를 지어내지 않게 하려는 것이다. 비서는 업무 번호가 없다. */
-export function guideOf(seat: Seat, now = new Date(), edits: LineEdits = {}): Guide {
-  const { text: origin, rev } = roleTexts[seat.role], body = edited(origin, edits), text = seat.role === "secretary" ? body : `${body}\n\n이 대화의 번호: ez.run=${seat.run}, ez.item=${seat.item}`;
-  return { from: ID, id: seat.role, name: roleName[seat.role], rev, chars: text.length, sha: sha(text), at: now.toISOString(), text };
+export function guideOf(seat: Seat, now = new Date(), edits: LineEdits = {}, channel?: Channel): Guide {
+  const { text: origin, rev } = roleTexts[seat.role];
+  let body = edited(origin, edits);
+  if (seat.role === "secretary" && channel?.guide) {
+    const common = origin.split("\n").filter((_line, i) => i !== 1)
+      .map(line => line.startsWith("- 결론을 먼저 쓴다.") ? "- 확인하지 못한 것은 못 했다고 쓴다." : edited(line, edits)).join("\n");
+    body = `${common}\n\n## ${channel.name} 지침\n${channel.guide}`;
+  }
+  const text = seat.role === "secretary" ? body : `${body}\n\n이 대화의 번호: ez.run=${seat.run}, ez.item=${seat.item}`;
+  // 채널의 지침이 붙었으면 채널 관리에 보이는 그 판이다. 글이 같아도 판이 다르면 새로 보인다.
+  const own = seat.role === "secretary" && channel?.guide ? channel : undefined;
+  return { from: ID, id: seat.role, name: own?.name ?? roleName[seat.role], rev: own?.revision ?? rev, chars: text.length, sha: sha(own ? `${text}\n${own.revision}` : text), at: now.toISOString(), text };
 }
 
 export function plainGuide(now = new Date()): Guide {

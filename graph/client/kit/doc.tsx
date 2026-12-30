@@ -15,7 +15,7 @@ import { isDarkSurface, pressTarget, radius, space, type } from "./style";
 
 const yes = { plan: "승인", report: "확인", handoff: "넘기기", question: "" };
 export const docWaits = { plan: "승인 기다림", report: "확인 기다림", handoff: "답 기다림", question: "답 기다림" };
-export const docOutcome = (doc: Doc) => { const choice = doc.answer?.choice, spoken = doc.answer?.said; return doc.said && !spoken ? doc.kind === "handoff" ? "고친 제안으로 바뀜" : "대화에서 답함" : doc.kind === "plan" ? choice === "yes" ? spoken ? "말로 승인함" : "승인함" : "고칠 것 보냄" : doc.kind === "handoff" ? choice !== "yes" ? "그만둠" : doc.opened ? "넘김" : "넘기는 중" : doc.kind === "question" ? "답함" : choice === "fix" ? "고칠 것 보냄" : "확인함"; };
+export const docOutcome = (doc: Doc) => { const choice = doc.answer?.choice, spoken = doc.answer?.said; return doc.said && !spoken ? doc.kind === "handoff" ? "고친 제안으로 바뀜" : "대화에서 답함" : doc.kind === "plan" ? choice === "yes" ? spoken ? "말로 승인함" : "승인함" : choice === "no" ? "그만둠" : "고칠 것 보냄" : doc.kind === "handoff" ? choice !== "yes" ? "그만둠" : doc.opened ? "넘김" : "넘기는 중" : doc.kind === "question" ? "답함" : choice === "fix" ? "고칠 것 보냄" : "확인함"; };
 const counts = (doc: Doc) => doc.kind === "plan" ? `나눠 맡길 일 ${doc.input.steps.length}건 · 정한 것 ${doc.input.summary.length - 1}건 · 되묻는 경우 ${doc.input.askIf.length}건`
   : doc.kind === "handoff" ? `결과물 ${doc.input.output.length}건 · 지킬 것 ${doc.input.keep.length}건 · 알아낸 것 ${doc.input.found.length}건`
   : doc.kind === "question" ? `해 본 것 ${doc.input.tried?.length ?? 0}건` : `못 한 것 ${doc.input.notDone.length}건 · 정한 것 ${doc.input.decided.length}건 · 검증 ${doc.input.verified.length}건`;
@@ -39,7 +39,7 @@ export function DocBody({ theme, doc }: { theme: Theme; doc: Doc }) {
   const card = (title: string, children: ReactNode, count?: number) => <PlanCard theme={theme}><PlanSection theme={theme} name={title} extra={count === undefined ? undefined : `${count}건`} first>{children}</PlanSection></PlanCard>;
   const list = (title: string, items: readonly string[], counted = false) => card(title, <PlanList theme={theme} items={items} />, counted ? items.length : undefined);
   if (doc.kind === "handoff") { const d = doc.input; return <>{list("결과물", d.output, true)}{list("지킬 것", d.keep, true)}{list("지금까지 알아낸 것", d.found, true)}{d.where ? card("일할 폴더", <Text selectable style={{ ...type.body, color: c.foreground }}>{d.where}</Text>) : null}</>; }
-  if (doc.kind === "plan") { const d = doc.input; return <>{d.changed ? card("인계 제안에서 달라진 것", say(d.changed)) : null}{card("나눠 맡길 일", <Steps theme={theme} steps={d.steps} />, d.steps.length)}{list("정한 것", d.summary.slice(1), true)}{list("승인하면 함께 허락되는 것", d.grants)}{list("되묻는 경우", d.askIf)}</>; }
+  if (doc.kind === "plan") { const d = doc.input, more = doc.dispatch; return <>{d.changed ? card("인계 제안에서 달라진 것", say(d.changed)) : null}{card("나눠 맡길 일", <Steps theme={theme} steps={d.steps} />, d.steps.length)}{more ? <>{list("결과물", more.output, true)}{list("지킬 것", more.keep, true)}</> : null}{list("정한 것", d.summary.slice(1), true)}{list("승인하면 함께 허락되는 것", d.grants)}{list("되묻는 경우", d.askIf)}{more ? <>{list("지금까지 알아낸 것", more.found, true)}{card("일할 폴더", say(more.where))}</> : null}</>; }
   if (doc.kind === "question") { const d = doc.input; return <>{card("계획에서 바뀌는 것", say(d.changes))}{list("해 본 것", d.tried ?? [])}{card("고르면 달라지는 것", <View style={{ gap: space[12] }}>{d.options.map(option => <View key={option.label} style={{ gap: 2 }}><Text style={{ ...type.label, color: c.foreground }}>{option.label}{option.recommended ? " · 추천" : ""}</Text><Text selectable style={{ ...type.body, fontSize: 15, color: c.foregroundMuted }}>{option.cost}</Text></View>)}</View>)}</>; }
   const d = doc.input;
   return <>{list("한 것", d.done)}{list("못 한 것", d.notDone)}{list("정한 것", d.decided, true)}{list("허락받아 한 것", d.grantsUsed)}
@@ -49,7 +49,7 @@ export function DocBody({ theme, doc }: { theme: Theme; doc: Doc }) {
 /** 답하는 단추. 보내는 동안에는 두 번 눌리지 않고, 실패하면 그 자리에 까닭이 남는다. */
 export function DocAnswer({ theme, doc, onAnswer }: { theme: Theme; doc: Doc; onAnswer(pick: Choice): void | Promise<unknown> }) {
   const c = theme.colors, half = { flex: 1 } as const, [fix, setFix] = useState<string | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  const send = async (pick: Choice) => { if (busy) return; dismissKeyboard(); setBusy(true); setError(null); try { await onAnswer(pick); setFix(null); } catch { setError("보내지 못했습니다. 다시 눌러 주세요."); } finally { setBusy(false); } };
+  const send = async (pick: Choice) => { if (busy) return; dismissKeyboard(); setBusy(true); setError(null); try { await onAnswer(pick); setFix(null); } catch (reason) { setError(doc.kind === "plan" && doc.dispatch && reason instanceof Error ? reason.message : "보내지 못했습니다. 다시 눌러 주세요."); } finally { setBusy(false); } };
   const primary = (label: string, act: () => void) => <Press accessibilityRole="button" accessibilityLabel={`${doc.input.title} · ${label}`} disabled={busy} onPress={act} style={{ flex: 1, alignSelf: "stretch" }} pressedColor={c.accent} focusColor={c.foreground} face={{ ...buttonFace(theme, "primary"), flexDirection: "row", gap: 6 }}>
     <Icon name="Check" size={18} color={buttonTextColor(theme, true, false)} /><Text style={{ ...type.label, color: buttonTextColor(theme, true, false) }}>{label}</Text></Press>;
   const failed = error ? <Text accessibilityLiveRegion="polite" style={{ ...type.caption, color: c.statusDanger }}>{error}</Text> : null, asked = doc.kind === "question" ? "직접 적기" : "고칠 것";
@@ -66,11 +66,11 @@ export function DocAnswer({ theme, doc, onAnswer }: { theme: Theme; doc: Doc; on
 }
 
 /** 대화 안의 카드. onDetail이 있으면 자세히는 옆 칸에서, 없으면 카드 안에서 펼친다. */
-export function DocCard({ theme, doc, from, onAnswer, onDetail }: { theme: Theme; doc: Doc; from: string; onAnswer(pick: Choice): void | Promise<unknown>; onDetail?(): void }) {
-  const c = theme.colors, caption = { ...type.caption, color: c.foregroundMuted }, [open, setOpen] = useState(false), detail = onDetail ?? (() => setOpen(!open)), answered = !!doc.answer, meta = [docLabel(doc), from, clock(doc.at)].filter(Boolean).join(" · ");
+export function DocCard({ theme, doc, from, onAnswer, onDetail, beside = false }: { theme: Theme; doc: Doc; from: string; onAnswer(pick: Choice): void | Promise<unknown>; onDetail?(): void; /** 옆 칸에서 읽는 중. 답한 문서처럼 한 줄로 접는다 */ beside?: boolean }) {
+  const c = theme.colors, caption = { ...type.caption, color: c.foregroundMuted }, [open, setOpen] = useState(false), detail = onDetail ?? (() => setOpen(!open)), answered = !!doc.answer, meta = [docLabel(doc), from, clock(doc.at)].filter(Boolean).join(" · "), state = doc.answer ? docOutcome(doc) : docWaits[doc.kind];
   useEffect(() => { if (answered) setOpen(false); }, [answered]); // 답하면 한 줄로 접는다
-  if (doc.answer) return <View testID={`doc-card-${doc.kind}`}><Press accessibilityRole="button" accessibilityLabel={`${docOutcome(doc)} · ${doc.input.title}`} onPress={detail} pressedColor={c.surface2} focusColor={c.foreground} face={{ ...pressTarget, gap: space[4], paddingVertical: space[8], borderBottomWidth: 1, borderColor: c.border }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><StatusDot color={c.foregroundMuted} /><Text style={caption}>{docOutcome(doc)}{doc.answer.said && doc.answer.text ? ` “${doc.answer.text.slice(0, 40)}”` : ""} · {meta}</Text></View>
+  if (doc.answer || beside) return <View testID={`doc-card-${doc.kind}`}><Press accessibilityRole="button" accessibilityLabel={`${state} · ${doc.input.title}`} onPress={detail} pressedColor={c.surface2} focusColor={c.foreground} face={{ ...pressTarget, gap: space[4], paddingVertical: space[8], borderBottomWidth: 1, borderColor: c.border }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><StatusDot color={doc.answer ? c.foregroundMuted : c.statusWarning} /><Text style={caption}>{state}{doc.answer?.said && doc.answer.text ? ` “${doc.answer.text.slice(0, 40)}”` : ""} · {meta}</Text></View>
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[8] }}><Text style={{ ...type.label, color: c.foreground, flex: 1, minWidth: 0 }}>{doc.input.title}</Text><Icon name="ChevronRight" size={18} color={c.foregroundMuted} /></View></Press>
     {open && <View style={{ gap: space[12], paddingTop: space[12] }}><DocBody theme={theme} doc={doc} /></View>}</View>;
   return <PlanCard theme={theme} testID={`doc-card-${doc.kind}`}>

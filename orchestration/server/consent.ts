@@ -1,15 +1,39 @@
 // 말로 받은 답. 단추로 받은 답은 화면이 적지만, 대화에서 말로 받은 답은 무슨 뜻인지 그 대화의 에이전트만 안다.
 // 그래서 에이전트가 하신 말을 그대로 옮겨 적게 하고, 문서가 보인 뒤에 정말 온 글인지 대화에서 찾아본 뒤에만 답으로 적는다.
-import { answerKey, docLabel, readDocs, type Answer, type Doc, type Entry } from "../shared/record";
+import { answerKey, CONSULTATION, docLabel, readDocs, type Answer, type Doc, type Entry } from "../shared/record";
 import { storedDocs } from "./document";
 import type { Meta, Paseo, Snapshot } from "./store";
 
+/** Paseo의 다른 대화·예약은 tool_call이다. 이전 판에서 보낸 표식과 우리 서버가 보낸 글도 뺀다. */
+export function directText(item: { type: string; text?: string; clientMessageId?: string; messageId?: string }): string | undefined {
+  if (item.type !== "user_message" || /^ez-/i.test(item.clientMessageId ?? item.messageId ?? "") ||
+    /(?:^|\n)<paseo-message\s[^\n]*\/>\s*$/.test(item.text ?? "")) return;
+  return item.text?.trim() ? item.text : undefined;
+}
 const plain = (text: string) => text.replace(/\s+/g, " ").replace(/[\s.!?~…]+$/, "").trim();
-export interface Said { at: number; text: string }
+export interface Said { at: number; text: string; id?: string }
 /** 사용자가 이 대화에 직접 적은 글들. 단추로 보낸 답(번호가 ez-로 시작)은 그 문서의 답일 뿐이라 뺀다. 문서를 고르기 전에 한 번 읽는다. */
 export async function wordsOf(paseo: Paseo, id: string): Promise<Said[]> {
   const page: any = await paseo.agents.ref(id).timeline.refetch({ direction: "tail", limit: 200 });
-  return page.entries.filter(({ item }: any) => item.type === "user_message" && !/^ez-/.test(item.clientMessageId ?? item.messageId ?? "")).map((row: any) => ({ at: Date.parse(row.timestamp), text: row.item.text ?? "" }));
+  if (page.agent?.metadata?.[CONSULTATION]) return [];
+  return page.entries.flatMap(({ item, timestamp }: any) => {
+    const text = directText(item);
+    return text === undefined ? [] : [{ at: Date.parse(timestamp), text }];
+  });
+}
+
+/** 현재 턴에 직접 쓰신 글 하나만 받는다. 다른 글을 끼워 넣은 턴에서는 다시 말씀을 받는다. */
+export async function currentWord(paseo: Paseo, id: string, turn: string | null | undefined, said?: string): Promise<Said | undefined> {
+  if (!turn) return;
+  const page = await paseo.agents.ref(id).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+  if (page.agent?.metadata?.[CONSULTATION]) return;
+  const words = page.entries.filter(row => row.turnId === turn && row.item.type === "user_message");
+  if (words.length !== 1) return;
+  const { item, timestamp } = words[0]!;
+  const text = directText(item);
+  if (text === undefined || /^\s*(?:\[|>|\x60\x60\x60)/.test(text)) return;
+  const at = Date.parse(timestamp);
+  if (Number.isFinite(at) && (said === undefined || text === said)) return { text, at, id: item.type === "user_message" ? item.clientMessageId ?? item.messageId : undefined };
 }
 /** 그 문서를 보신 뒤에(이미 누른 답이 있으면 그 뒤에) 온 글 가운데 옮겨 적은 말과 같은 것. 글 전체나 한 문장이 통째로 같아야 한다. "승인 안 해"에서 "승인"만 떼어 올 수 없다. */
 export const heard = (words: Said[], doc: { shown?: string; answer?: { at: string }; said?: boolean }, said: string): string | undefined => {

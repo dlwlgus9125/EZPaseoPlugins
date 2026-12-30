@@ -10,14 +10,16 @@ import { Glyph } from "./ring/glyph";
 type Theme = PluginScreenProps["theme"];
 export interface ListRow { key: string; agentId: string; title: string; label: string; command?: string }
 
-/** 줄이 없으면 자리도 없다. */
-export function List({ theme, name, title, rows, selectedId, onOpen }: { theme: Theme; name: string; title: string; rows: readonly ListRow[]; selectedId: string | null; onOpen(agentId: string): void }) {
+/** 제목 한 줄과 그 아래 틈 */
+export const LIST_HEAD = 16 + space[8];
+/** 줄이 없으면 자리도 없다. 자리가 모자라면 안에서 밀되, 첫 줄은 글이 다 보이게 그만큼은 줄이지 않는다. */
+export function List({ theme, name, title, rows, selectedId, first, onFirst, onOpen }: { theme: Theme; name: string; /** 잰 첫 줄의 높이 */ first: number; onFirst(height: number): void; title: string; rows: readonly ListRow[]; selectedId: string | null; onOpen(agentId: string): void }) {
   const c = theme.colors; if (!rows.length) return null;
-  return <View testID={name} style={{ alignSelf: "stretch", flexShrink: 1, minHeight: 0, gap: space[8] }}>
+  return <View testID={name} style={{ alignSelf: "stretch", flexShrink: 1, minHeight: LIST_HEAD + first, gap: space[8] }}>
     <Text accessibilityRole="header" style={{ ...type.caption, fontWeight: weight.strong, color: c.foregroundMuted }}>{title}</Text>
-    <ScrollView style={{ flexGrow: 0, margin: -2 }} contentContainerStyle={{ gap: space[8], padding: 2 }}>{rows.map(row => {
+    <ScrollView style={{ flexGrow: 0, margin: -2 }} contentContainerStyle={{ gap: space[8], padding: 2 }}>{rows.map((row, index) => {
       const selected = row.agentId === selectedId;
-      return <Press key={row.key} testID={`${name}-row`} accessibilityRole="button" accessibilityLabel={`${row.title}. ${row.label}. 대화 열기`} accessibilityState={{ selected }} onPress={() => onOpen(row.agentId)} pressedColor={c.surface2} focusColor={c.foreground}
+      return <View key={row.key} onLayout={index ? undefined : ({ nativeEvent: { layout } }) => onFirst(layout.height)}><Press testID={`${name}-row`} accessibilityRole="button" accessibilityLabel={`${row.title}. ${row.label}. 대화 열기`} accessibilityState={{ selected }} onPress={() => onOpen(row.agentId)} pressedColor={c.surface2} focusColor={c.foreground}
         face={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: space[8], paddingVertical: space[8], paddingHorizontal: space[12], overflow: "hidden", borderRadius: radius.card, borderWidth: 1, borderColor: selected ? c.accent : c.border, backgroundColor: c.surface1 }}>
         {selected && <SelectionTint theme={theme} />}
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -26,7 +28,7 @@ export function List({ theme, name, title, rows, selectedId, onOpen }: { theme: 
           {row.command ? <Text numberOfLines={1} style={{ ...type.caption, color: c.foregroundMuted }}>{row.command}</Text> : null}
         </View>
         <Glyph name="chevronRight" color={c.foregroundMuted} size={18} />
-      </Press>; })}</ScrollView>
+      </Press></View>; })}</ScrollView>
   </View>;
 }
 
@@ -40,9 +42,9 @@ export function WaitingBar({ theme, waiting, running, open, direct, onPress }: {
   </Press>;
 }
 
-/** 허브 머리에 두는, 비서로 돌아가는 단추 */
-export function ToSecretary({ theme, onPress }: { theme: Theme; onPress(): void }) {
+/** 채널이 보이지 않는 머리에 두는, 고른 채널로 돌아가는 단추 */
+export function ToSecretary({ theme, name, onPress }: { theme: Theme; name: string; onPress(): void }) {
   const c = theme.colors;
-  return <Press accessibilityRole="button" accessibilityLabel="비서 대화" onPress={onPress} pressedColor={c.surface2} focusColor={c.foreground}
-    face={{ ...pressTarget, justifyContent: "center", paddingHorizontal: space[12], borderRadius: radius.pill, borderWidth: 1, borderColor: c.foregroundMuted, backgroundColor: c.surface0 }}><Text numberOfLines={1} style={{ ...type.label, color: c.foreground }}>비서 대화</Text></Press>;
+  return <Press accessibilityRole="button" accessibilityLabel={name} onPress={onPress} pressedColor={c.surface2} focusColor={c.foreground}
+    face={{ ...pressTarget, maxWidth: 160, justifyContent: "center", paddingHorizontal: space[12], borderRadius: radius.pill, borderWidth: 1, borderColor: c.foregroundMuted, backgroundColor: c.surface0 }}><Text numberOfLines={1} style={{ ...type.label, color: c.foreground }}>{name}</Text></Press>;
 }

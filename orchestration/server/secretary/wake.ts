@@ -5,7 +5,7 @@ import { secretaryOf, worldOf, type Entry, type World } from "../../shared/recor
 import { sweep } from "../stop";
 import { readAgent, type Paseo } from "../store";
 import { listAll, seat } from "./agents";
-import { adopt, aim, dueKey, dues, giveUp, look, lostOf, readBy, readCare, readDue, readers, ring, sent, settle, tidy, unread, unsent, untold, updateCare, type Ledger } from "./care";
+import { adopt, aim, dueKey, dues, giveUp, look, lostOf, readBy, readCare, readDue, readers, ring, sent, settle, tidy, unread, unsent, untold, updateCare, type Due, type Ledger } from "./care";
 
 /** 작업자가 쓴 글은 싣지 않는다. 내용은 비서가 도구로 읽는다. */
 /** 비서 대화에 그대로 보이는 글이다. 읽는 법은 비서의 지침에 있다. */
@@ -24,6 +24,17 @@ export function fileMark(file: string, fresh = false): string | undefined {
   const stat = fs.statSync(file, { throwIfNoEntry: false }), key = stat?.isFile() ? `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : "none", old = stats.get(file); if (key === "none") { stats.delete(file); return "none"; }
   if (old?.stat === key && old.mark) return old.mark; if (!fresh && old?.stat !== key) { stats.set(file, { stat: key, at: Date.now() }); return undefined; }
   const mark = digest(file, stat!.size); stats.set(file, { stat: key, at: Date.now(), mark }); return mark;
+}
+
+/** 넘긴 업무의 부름은 업무에 적힌 채널과 맡긴 대화를 따른다. */
+export function destination(seen: World, { item, wait }: Due): string | undefined {
+  const work = item.agent && seen.by[item.agent];
+  if (work && work.channel && wait.kind === "work") {
+    const source = work.from && seen.by[work.from.agentId];
+    if (source && source.role === "secretary" && source.channel === work.channel && !source.archived && !source.parent && !source.consultation) return source.id;
+    return secretaryOf(seen, work.channel)?.id ?? secretaryOf(seen)?.id;
+  }
+  return secretaryOf(seen)?.id;
 }
 
 export function caring(server: PluginServerContext) {
@@ -50,11 +61,17 @@ export function caring(server: PluginServerContext) {
   /** 줄에서 거둔다. 이미 나가는 중이면 false. 그때는 그 글이 읽히거나 지나가기를 기다린다. */
   const withdraw = async (given: Paseo, wake: Ledger["wake"]) => { if (!wake?.to) return true; const out = await given.agents.ref(wake.to).queue.withdraw(wake.id); return out.withdrawn || out.reason !== "already_dispatching"; };
 
-  async function send(given: Paseo, seen: World, wake: NonNullable<Ledger["wake"]>) {
+  const forWake = (ledger: Ledger) => dues(ledger).filter(({ wait }) => wait.call === ledger.wake?.id);
+  const target = (seen: World, ledger: Ledger) => {
+    const first = forWake(ledger)[0];
+    return first ? destination(seen, first) : undefined;
+  };
+
+  async function send(given: Paseo, seen: World, ledger: Ledger, wake: NonNullable<Ledger["wake"]>) {
     if (wake.next && Date.parse(wake.next) > Date.now()) return;
     if (wake.fails >= 6) { save(old => unread(old, wake.id, now())); return; }
     try {
-      const here = secretaryOf(seen)?.id ?? await seat(given, false); let to = wake.to ?? here;
+      const here = target(seen, ledger) ?? await seat(given, false); let to = wake.to ?? here;
       // 보내려던 대화가 그사이 보관되었거나 새 비서 대화가 열렸으면, 거기에 들어가지 않은 것을 확인하고 옮긴다.
       if (to !== here && !await arrived(given, to, wake.id) && await withdraw(given, wake)) to = here;
       save(old => aim(old, wake.id, to)); await given.agents.ref(to).send(CALL, { activeTurnBehavior: "queue", messageId: wake.id }); save(old => sent(old, wake.id, now())); if (readCare()?.wake?.id !== wake.id) await withdraw(given, { ...wake, to }).catch(() => {}); // 보내는 사이에 이미 읽었다
@@ -62,17 +79,17 @@ export function caring(server: PluginServerContext) {
   }
 
   /** 보낸 글이 어떻게 됐는지 본다. 답변하는 중이면 기다리고, 읽지 않고 끝났으면 쉬었다가 다시 부른다. */
-  async function check(given: Paseo, seen: World, wake: NonNullable<Ledger["wake"]>) {
+  async function check(given: Paseo, seen: World, ledger: Ledger, wake: NonNullable<Ledger["wake"]>) {
     const to = seen.by[wake.to!];
     if (to?.running) { // 다른 답변이 길거나 허락을 기다리며 멈춰 있다. 줄은 그대로 두고, 10분이 넘으면 알림으로 먼저 알린다
       if (wake.noticed || Date.now() - Date.parse(wake.sent!) < 600_000) return;
-      if (await notify("비서가 다른 답변을 하고 있어 아직 알리지 못했습니다", dues(readCare()!))) save(old => old.wake?.id === wake.id ? { ...old, wake: { ...old.wake, noticed: true } } : old); return;
+      if (await notify("비서가 다른 답변을 하고 있어 아직 알리지 못했습니다", forWake(readCare()!))) save(old => old.wake?.id === wake.id ? { ...old, wake: { ...old.wake, noticed: true } } : old); return;
     }
     if (to && !to.archived) {
       if (Date.now() - Math.max(to.updatedAt, Date.parse(wake.sent!)) < 20_000) return; // 줄 선 글이 막 나가는 중일 수 있다
       const queue: any = await given.agents.ref(wake.to!).queue.list(); // 읽지 못하면 던진다. 모르는 채로 다시 부르지 않는다
       // 중지를 누르신 뒤에는 글이 줄에 남아 다음 말씀과 함께 나간다. 10분을 기다려도 그대로면 거두고 다시 부른다.
-      if (queue.items.some((one: any) => (one.messageId ?? one.id) === wake.id) && secretaryOf(seen)?.id === wake.to && Date.now() - Date.parse(wake.sent!) < 600_000) return;
+      if (queue.items.some((one: any) => (one.messageId ?? one.id) === wake.id) && target(seen, ledger) === wake.to && Date.now() - Date.parse(wake.sent!) < 600_000) return;
     }
     if (await withdraw(given, wake)) save(old => unread(old, wake.id, now()));
   }
@@ -92,14 +109,14 @@ export function caring(server: PluginServerContext) {
       if (paseo && live && (!entries || !linked || Date.now() - readAt > 600_000)) await follow(paseo).catch(note("대화 목록")); linked = live;
       const before = readCare(), seen = live ? world() : null, at = now(), files: Record<string, string> = {}; if (!before && !seen) return;
       for (const item of before?.items ?? []) if (item.state === "active") for (const wait of item.waits) if (wait.kind === "file" && wait.state === "armed") { try { const mark = fileMark(wait.path!); if (mark !== undefined) files[wait.path!] = mark; } catch (error) { note("파일 보기")(error); } }
-      const ledger = save(old => ring(look(tidy(seen ? adopt(old, seen, at) : old, at), at, { world: seen, files }), at, -new Date().getTimezoneOffset()), at);
+      const ledger = save(old => ring(look(tidy(seen ? adopt(old, seen, at) : old, at), at, { world: seen, files }), at, -new Date().getTimezoneOffset(), seen ? one => destination(seen, one) : undefined), at);
       if (!paseo || !seen) return; await sweep(paseo, seen).catch(note("멈춘 업무"));
       const lost = lostOf(ledger); // 끝내 깨우지 못한 것은 알림으로 한 번. 알림이 나가야 끝난 것으로 적는다
       if (lost.length && await notify("비서를 깨우지 못했습니다", lost)) save(old => giveUp(old, lost.map(dueKey), now()));
       // 답변이 끝난 것을 놓쳤으면(훅이 오지 않음) 다시 부른다.
       for (const by of readers(ledger)) { const reader = seen.by[by]; if (!reader?.running && Date.now() - (reader?.updatedAt ?? 0) > 60_000) save(old => untold(old, now(), 0, readBy(by))); }
       if (before?.wake && !ledger.wake) await withdraw(paseo, before.wake).catch(() => {}); // 볼 것이 그사이 풀렸으면 줄 서 있는 글을 거둔다
-      if (ledger.wake) await (ledger.wake.sent ? check : send)(paseo, seen, ledger.wake);
+      if (ledger.wake) await (ledger.wake.sent ? check : send)(paseo, seen, ledger, ledger.wake);
     } catch (error) { if (!closed) note("챙기는 일")(error); } finally { busy = false; }
   }
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -113,7 +130,19 @@ export function caring(server: PluginServerContext) {
       timer = setInterval(() => void tick(), TICK); await tick();
     },
     /** 비서가 볼 것을 읽는다. 줄 서 있던 깨우는 글은 거둔다. */
-    async due(given: Paseo, reader: string): Promise<ReturnType<typeof dues>> { const before = readCare(), list = before ? dues(before) : []; if (list.length) { save(old => readDue(old, reader, turns.get(reader))); await withdraw(given, before!.wake).catch(() => {}); } return list; },
+    async due(given: Paseo, reader: string): Promise<ReturnType<typeof dues>> {
+      const before = readCare(), seen = world();
+      if (!before || !seen) return [];
+      const mine = (one: Due) => one.wait.call && one.wait.call === before.wake?.id && before.wake.to
+        ? before.wake.to === reader
+        : destination(seen, one) === reader;
+      const list = dues(before).filter(mine);
+      if (list.length) {
+        const next = save(old => readDue(old, reader, turns.get(reader), mine));
+        if (before.wake && !next.wake) await withdraw(given, before.wake).catch(() => {});
+      }
+      return list;
+    },
     began(agent: string, turn: string | null) { if (turn) turns.set(agent, turn); else turns.delete(agent); },
     /** 비서의 답변이 끝났다. 끝까지 마친 답변만 알린 것이다. 중지하셨으면 10분, 실패했으면 정해 둔 만큼 쉬었다가 다시 부른다. */
     async ended(given: Paseo, agent: string, turn: string | null, outcome: string) {

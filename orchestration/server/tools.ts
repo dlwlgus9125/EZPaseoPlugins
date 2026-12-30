@@ -1,12 +1,13 @@
 // 에이전트가 부르는 도구 둘: 진행 적기, 문서 내기. 규칙은 progress.ts와 document.ts에 있고 여기서는 대화의 기록과 잇는다.
 import { defineAgentTool, type AgentToolContext } from "@getpaseo/plugin/server";
-import { docLabel, itemSchema, type Guide, type Work } from "../shared/record";
-import { heard, NOT_YES, notYet, refusal, saidPatch, waitingDoc, wordsOf } from "./consent";
+import { dispatchedPlanKey, docLabel, itemSchema, type Guide, type Work } from "../shared/record";
+import { currentWord, heard, NOT_YES, notYet, refusal, saidPatch, waitingDoc, wordsOf } from "./consent";
 import { asking, documentInput, lineOf, makeDoc, needsText, storedDocs } from "./document";
 import { judgeMade } from "./made";
 import { applyProgress, emptyWork, endedAtRest, following, plainProgressInput, progressInput, readWork, resumed, summary, warnings, workOf } from "./progress";
 import { ID, newRun, seatFor } from "./roles";
 import { handoffProblem, proposalsText } from "./secretary/handoff";
+import { prepareDispatch, spokenApproval } from "./secretary/dispatch";
 import { HALTED, halted } from "./stop";
 import { change, readAgent, type Meta, type Snapshot } from "./store";
 
@@ -19,15 +20,24 @@ export const progressTool = defineAgentTool({
   execute: async (input, { agent, paseo }: AgentToolContext) => { if (await halted(paseo, agent.id)) return refuse(HALTED); const words = input.said ? await wordsOf(paseo, agent.id) : [];
     // 만든 파일의 경로는 그 일을 한 대화의 폴더에서 읽는다.
     const claims = (input.items ?? []).filter(row => row.state === "accepted" && row.made?.length), base = new Map<string, string>(); if (claims.length) { const items = workOf((await readAgent(paseo, agent.id))?.metadata?.["ez.work"], "-", "-", "-").items; for (const { item, agentId } of claims) { const id = agentId ?? items.find(row => row.item === item)?.agentId, cwd = id && (await readAgent(paseo, id).catch(() => null))?.cwd; if (cwd) base.set(item, cwd); } }
-    return change(paseo, agent.id, (meta, now) => {
+    return change(paseo, agent.id, async (meta, now) => {
     const mine = seat(now, meta), at = new Date().toISOString(); if (!mine) return { out: refuse("역할이 없는 대화입니다") };
     const work = workOf(meta["ez.work"], mine.run, mine.item, at); if (work.state === "stopped") return { out: refuse(HALTED) }; const seen = claims.map(row => ({ row, ...judgeMade(row.made, base.get(row.item) ?? now.cwd, work.items.find(one => one.item === row.item)?.fails ?? [], at) })), back = seen.filter(one => one.back);
     if (back.length) return { patch: { "ez.work": { ...work, items: back.reduce((items, { row, fail }) => items.some(one => one.item === row.item) ? items.map(one => one.item === row.item ? { ...one, fails: [...one.fails, fail!] } : one) : [...items, itemSchema.parse({ item: row.item, title: row.title, fails: [fail] })], work.items) } }, out: refuse(back.map(one => `items ${one.row.item}: ${one.back}`).join("\n")) };
     const given = { ...input, items: input.items?.map(row => { const note = seen.find(one => one.row === row)?.note; return note && row.result ? { ...row, result: `${row.result} · ${note}` } : row; }) };
     // 계획서는 답을 받아야 시작한다. 질문이 떠 있는 동안에는 상관없는 일을 맡길 수 있다.
-    const asked = waitingDoc(now, meta), goes = input.state === "doing" || input.state === "reported" || asked?.kind === "plan" && !!input.items?.some(row => row.state === "doing"), told = asked && input.said ? heard(words, asked, input.said) : undefined;
-    if (asked && goes && !told) return { out: refuse(notYet(asked)) }; if (asked?.kind === "plan" && goes && (refusal(input.said!) || refusal(told!))) return { out: refuse(NOT_YES) };
-    const said = asked && goes ? saidPatch(asked, told!, at) : {}, next = applyProgress(resumed(work, asking(now, { ...meta, ...said })), given, at);
+    const asked = waitingDoc(now, meta), dispatched = !!meta[dispatchedPlanKey];
+    const goes = input.state === "doing" || input.state === "reported" || (asked?.kind === "plan" || dispatched) && !!input.items?.some(row => row.state === "doing");
+    let told = asked && input.said ? heard(words, asked, input.said) : undefined;
+    if (asked && goes && dispatched && told) {
+      const current = await currentWord(paseo, now.id, now.activeTurn?.turnId, told);
+      if (told !== input.said || !current || current.at <= Date.parse(asked.shown ?? "") ||
+          asked.kind === "question" && !asked.input.options.some(option => option.label === told)) told = undefined;
+    }
+    if (asked && goes && !told) return { out: refuse(dispatched && asked.kind === "question" ? "질문 카드에서 답하거나 이번 글에 선택지 이름 전체를 적어 주세요." : notYet(asked)) };
+    if (asked?.kind === "plan" && goes && (dispatched ? !spokenApproval(told!, asked.version) : refusal(input.said!) || refusal(told!))) return { out: refuse(NOT_YES) };
+    const said = asked && goes ? saidPatch(asked, told!, at) : {}, answered = { ...meta, ...said };
+    const next = applyProgress(resumed(work, asking(now, answered) || dispatched && !!waitingDoc(now, answered)), given, at);
     return typeof next === "string" ? { out: refuse(next) } : { patch: { "ez.work": next, ...said }, out: { text: `${progressText(next)}${asked && !asked.answer && !goes ? `\n${docLabel(asked)}의 답을 기다리는 중입니다. 이 대화에서 말로 답하셨으면 state는 doing, said는 그 글이나 문장을 통째로 옮겨 적습니다` : ""}` } };
   }); },
 });
@@ -60,14 +70,22 @@ export const plainProgressTool = (guide: Guide) => defineAgentTool({
 export const documentTool = defineAgentTool({
   name: "ez_document", title: "문서 내기", input: documentInput,
   description: `사용자에게 문서를 낸다. 답변이 끝나면 카드로 보이고 사용자는 거기서 읽고 답한다. 같은 내용을 글로 또 쓰지 않는다. title과 함께 종류마다 아래 칸을 모두 채운다. 하나라도 빠지면 돌아온다.\n${needsText}`,
-  execute: async (input, { agent, paseo }: AgentToolContext) => await halted(paseo, agent.id) ? refuse(HALTED) : change(paseo, agent.id, (meta, now) => {
+  execute: async (input, { agent, paseo }: AgentToolContext) => await halted(paseo, agent.id) ? refuse(HALTED) : change(paseo, agent.id, async (meta, now) => {
     const mine = seat(now, meta), at = new Date().toISOString(); if (!mine) return { out: refuse("역할이 없는 대화입니다") };
     // 맡은 대화의 문서는 어디에도 보이지 않는다. 받아 두면 오지 않을 답을 기다리게 된다.
     if (now.labels?.["paseo.parent-agent-id"]) return { out: refuse("다른 대화가 맡긴 일에서는 문서를 내지 않습니다. 계획은 승인 없이 시작하고, 질문과 보고는 마지막 답으로 맡긴 쪽에 합니다") };
-    const asked = input.kind === "report" ? waitingDoc(now, meta) : null; if (asked && !asked.answer) return { out: refuse(`${docLabel(asked)}의 답을 아직 받지 않아 보고서를 내지 않습니다`) };
-    const docs = storedDocs(meta["ez.docs"]), wrong = input.kind === "handoff" ? handoffProblem(docs, input, meta) : null; if (wrong) return { out: refuse(wrong) };
-    const run = input.kind === "handoff" ? input.run ?? newRun() : mine.run, made = makeDoc(mine.role, docs, input, run, at);
+    const asked = input.kind === "report" ? waitingDoc(now, meta) : null; if (asked && (!asked.answer || meta[dispatchedPlanKey])) return { out: refuse(`${docLabel(asked)}의 답을 아직 받지 않아 보고서를 내지 않습니다`) };
+    const docs = storedDocs(meta["ez.docs"]);
+    if (mine.role === "secretary" && input.kind === "handoff" && !docs.some(doc => doc.kind === "handoff" && doc.run === input.run)) return { out: refuse("새 업무는 plan으로 계획서를 냅니다. 이미 낸 인계를 고칠 때만 같은 run으로 handoff를 씁니다.") };
+    const wrong = input.kind === "handoff" ? handoffProblem(docs, input, meta) : null; if (wrong) return { out: refuse(wrong) };
+    const secretaryPlan = mine.role === "secretary" && input.kind === "plan";
+    const run = input.kind === "handoff" || secretaryPlan ? input.run ?? newRun() : mine.run, made = makeDoc(mine.role, docs, input, run, at);
     if (typeof made === "string") return { out: refuse(made) };
+    if (secretaryPlan && made.kind === "plan") {
+      const dispatch = await prepareDispatch(docs, input, meta, paseo.agents.ref(agent.id));
+      if (typeof dispatch === "string") return { out: refuse(dispatch) };
+      return { patch: { "ez.docs": [...docs, { ...made, dispatch }] }, out: { text: `계획서를 냈습니다(${made.id}, run ${run}). 답변이 끝나면 보입니다. 말씀으로 분명히 승인하시면 ez_plan_answer에 글 전체를 옮깁니다. 고칠 것은 같은 run으로 다시 냅니다.` } };
+    }
     const { fails = [], ...work } = workOf(meta["ez.work"], mine.run, mine.item, at); if (work.state === "stopped") return { out: refuse(HALTED) }; // 앞의 확인과 여기 사이에 멈추셨을 수 있다
     const seen = made.kind === "report" ? judgeMade(made.input.made, now.cwd, fails, at) : {};
     if (seen.back) return { patch: { "ez.work": { ...work, fails: [...fails, seen.fail!] } }, out: refuse(seen.back) };

@@ -11,7 +11,7 @@ export function GuideCard({ item: { data }, theme }: PluginTimelineItemProps<z.o
   const c = theme.colors, [open, setOpen] = useState(false), label = `받은 지침: ${data.name} · ${data.rev}판 · ${data.chars.toLocaleString("ko-KR")}자`;
   return <View testID="guide-card">
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={{ minHeight: 32, flexDirection: "row", alignItems: "center", gap: space[8] }}>
-      <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{label}</Text><Icon name={open ? "ChevronDown" : "ChevronRight"} size={13} color={c.foregroundMuted} /></Pressable>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: c.foregroundMuted }}>{label}</Text><Icon name={open ? "ChevronDown" : "ChevronRight"} size={13} color={c.foregroundMuted} /></Pressable>
     {open && <View style={{ padding: space[16], borderRadius: radius.control, backgroundColor: c.surface1 }}><Markdown>{data.text}</Markdown></View>}
   </View>;
 }

@@ -3,7 +3,7 @@ import { installationHost } from "../kit/host-signal";
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { watchHandoff } from "../../shared/rpc";
-import { offerPages, useEntryHandled, usePage, type Page } from "../kit/entry";
+import { offerPages, offerSecretaryServer, useEntryHandled, usePage, type Page } from "../kit/entry";
 import { OwnClient } from "../kit/own-client";
 import { SecretaryLists, SecretaryScreen } from "./screen";
 
@@ -17,5 +17,6 @@ export function secretaryClient(client: PluginClientContext) {
   client.subscribe(watchHandoff, {}, () => {}).ready.catch(error => console.warn("넘기기 지켜보기", error));
   const Lists: Page = props => <OwnClient value={client}><SecretaryLists {...props} /></OwnClient>;
   const owner = installationHost(client), release = offerPages({ "care-memory": Lists }, owner);
-  return () => { release(); owner.close(); };
+  const releaseServer = offerSecretaryServer(owner, client);
+  return () => { releaseServer(); release(); owner.close(); };
 }

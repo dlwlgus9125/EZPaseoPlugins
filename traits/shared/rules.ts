@@ -19,7 +19,7 @@ export const shortName = (ids: readonly string[]) => { const names = namesOf(ids
 export const textOf = (ids: readonly string[]) => ids.length ? `지침 모듈 v${rev}: ${ids.join(",")}\n\n${traits.filter(one => ids.includes(one.id)).map(one => one.body).join("\n\n")}` : "";
 /** 일을 나눠 맡기는 대화가 받는 목록 글 */
 export const listText = [
-  '지침 모듈 목록 (맡길 때 create_agent의 labels "ez.traits"에 id를 쉼표로 이어 싣는다. 비서가 업무를 넘길 때는 ez_document handoff의 traits에 id 목록으로 싣는다. 둘 다 빼면 기본 넷이 붙고, 빈 값("" 또는 [])이면 아무것도 붙지 않는다)',
+  '지침 모듈 목록 (맡길 때 create_agent의 labels "ez.traits"에 id를 쉼표로 이어 싣는다. 비서의 업무 계획은 ez_document plan의 traits에 id 목록으로 싣는다. 둘 다 빼면 기본 넷이 붙고, 빈 값("" 또는 [])이면 아무것도 붙지 않는다)',
   ...traits.map(one => `- ${one.id} ${one.name}: ${one.description}`),
   `같이 못 고름: ${conflicts.map(pair => pair.join("↔")).join(", ")}`,
   `묶음: ${bundles.map(one => `${one.name}=${one.ids.join(",")}`).join("; ")}`,

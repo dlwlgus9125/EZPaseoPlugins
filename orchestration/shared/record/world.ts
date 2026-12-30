@@ -1,13 +1,13 @@
 // 복사본. 원본은 plugins/record/world.ts. 고칠 때는 원본을 고치고 node plugins/sync.mjs
 // Paseo의 대화 목록을 화면이 읽는 모습(World)으로 바꾼다. 기록이 없거나 깨진 칸은 없는 것으로 본다.
-import { answerKey, answerSchema, docSchema, each, fromSchema, guideSchema, ROLES, traitsOnSchema, workSchema, type Answer, type Guide, type Role, type StoredDoc, type Work, type WorkItem } from "./shape";
+import { answerKey, answerSchema, dispatchAnswerKey, dispatchAnswerSchema, dispatchedPlanKey, docSchema, each, fromSchema, guideSchema, ROLES, traitsOnSchema, workSchema, type Answer, type Guide, type Role, type StoredDoc, type Work, type WorkItem } from "./shape";
 
 /** agents.list의 한 줄에서 쓰는 칸만 */
 export interface Entry {
   agent: {
     id: string; title?: string | null; provider: string; model?: string | null; thinkingOptionId?: string | null; effectiveThinkingOptionId?: string | null; status: string; cwd: string; workspaceId?: string | null; background?: boolean;
     createdAt: string; updatedAt: string; lastUserMessageAt?: string | null; archivedAt?: string | null;
-    labels?: Record<string, string> | null; metadata?: Record<string, unknown> | null; pendingPermissions?: Pending[] | null;
+    labels?: Record<string, string> | null; metadata?: Record<string, unknown> | null; pendingPermissions?: Pending[] | null; requiresAttention?: boolean; attentionReason?: string | null;
   };
   project?: { projectKey?: string; projectName?: string } | null;
 }
@@ -18,6 +18,9 @@ export interface Agent {
   parent: string | null; role: Role | null; run: string | null; item: string | null; from: { agentId: string; doc: string } | null;
   running: boolean; archived: boolean; startedAt: number; updatedAt: number; lastUserAt: number;
   work?: Work; guides: Guide[]; traits: string[]; traitsOn?: { names: string[]; about?: string[]; at: string; by?: string }; pending: Pending[];
+  channel?: string;
+  consultation?: boolean;
+  /** 답이 끝났고 아직 열어 보지 않으셨다. Paseo가 적고 지운다 */ unread?: boolean;
 }
 export type Doc = StoredDoc & { agentId: string; answer?: Answer; answeredAt?: number; /** 단추가 아니라 대화에서 말로 답했거나 새 판이 나와 닫힘 */ said?: boolean; /** 비서가 넘긴 일은 확인이 두 번이다 */ turn?: "1/2" | "2/2" };
 export interface World { t: number; agents: Agent[]; by: Record<string, Agent>; docs: Doc[]; open: Doc[] }
@@ -25,6 +28,9 @@ export interface World { t: number; agents: Agent[]; by: Record<string, Agent>; 
 const PARENT = "paseo.parent-agent-id";
 const one = <T,>(hit: { success: boolean; data?: T }) => hit.success ? hit.data : undefined;
 const time = (value?: string | null) => value ? Date.parse(value) || 0 : 0;
+export const CHIEF_CHANNEL = "chief";
+export const CONSULTATION = "ez.consultation";
+export const channelOf = (metadata?: Record<string, unknown> | null) => typeof metadata?.["ez.channel"] === "string" ? metadata["ez.channel"] : CHIEF_CHANNEL;
 
 export function readAgent({ agent, project }: Entry): Agent {
   const labels = agent.labels ?? {}, meta = agent.metadata ?? {}, role = (meta["ez.role"] ?? labels["ez.role"]) as Role, work = one(workSchema.safeParse(meta["ez.work"]));
@@ -37,6 +43,9 @@ export function readAgent({ agent, project }: Entry): Agent {
     work, guides: Object.entries(meta).filter(([key]) => key.startsWith("ez.guide.")).flatMap(([, value]) => each(guideSchema, [value])),
     traits: Array.isArray(traits) ? traits.filter(id => typeof id === "string") : (labels["ez.traits"] ?? "").split(",").map(id => id.trim()).filter(Boolean),
     traitsOn: one(traitsOnSchema.safeParse(meta["ez.traits.on"])), pending: agent.pendingPermissions ?? [],
+    ...(role === "secretary" || typeof meta["ez.channel"] === "string" ? { channel: channelOf(meta) } : {}),
+    ...(typeof meta[CONSULTATION] === "string" ? { consultation: true } : {}),
+    ...(agent.requiresAttention && agent.attentionReason === "finished" ? { unread: true } : {}),
   };
 }
 
@@ -44,12 +53,13 @@ export function readAgent({ agent, project }: Entry): Agent {
 export function readDocs(entry: Entry, agent = readAgent(entry)): Doc[] {
   const meta = entry.agent.metadata ?? {}, stored = each(docSchema, meta["ez.docs"]).filter(doc => doc.shown);
   return stored.map((doc, index): Doc => {
-    const turn = doc.kind === "handoff" ? "1/2" as const : doc.kind === "plan" && agent.from ? "2/2" as const : undefined, base = { ...doc, agentId: agent.id, ...(turn ? { turn } : {}) };
+    const turn = doc.kind === "handoff" ? "1/2" as const : doc.kind === "plan" && agent.from && !meta[dispatchedPlanKey] ? "2/2" as const : undefined, base = { ...doc, agentId: agent.id, ...(turn ? { turn } : {}) };
     // 이미 연 제안은 그 뒤에 무엇을 눌렀든 넘긴 것이다.
-    const given = one(answerSchema.safeParse(meta[answerKey(doc.id)])), answer = doc.opened && given?.choice !== "yes" ? { choice: "yes" as const, at: given?.at ?? doc.shown! } : given;
+    const proposal = doc.kind === "plan" && doc.dispatch;
+    const given = proposal ? dispatchAnswerSchema.safeParse(meta[dispatchAnswerKey(doc.id)]).data?.answer : one(answerSchema.safeParse(meta[answerKey(doc.id)])), answer = !proposal && doc.opened && given?.choice !== "yes" ? { choice: "yes" as const, at: given?.at ?? doc.shown! } : given;
     if (answer) return { ...base, answer, answeredAt: time(answer.at), ...(answer.said ? { said: true } : {}) };
     // 계획서는 새 판이나 보고서로만 닫힌다. 그 뒤에 낸 질문의 답이 계획의 승인으로 읽히지 않게 한다.
-    const later = stored.slice(index + 1), next = doc.kind === "handoff" ? later.find(other => other.kind === "handoff" && other.run === doc.run) : later.find(other => other.kind !== "handoff" && !(doc.kind === "plan" && other.kind === "question"));
+    const later = stored.slice(index + 1), next = proposal ? later.find(other => other.kind === "plan" && other.dispatch && other.run === doc.run) : doc.kind === "handoff" ? later.find(other => other.kind === "handoff" && other.run === doc.run) : later.find(other => other.kind !== "handoff" && !(other.kind === "plan" && other.dispatch) && !(doc.kind === "plan" && other.kind === "question"));
     // 답이 적혀야 닫힌다. 그 사이 다른 이야기를 해도 그대로 남는다. 보고서만은 그 대화에서 이야기를 이어 가면 읽은 것으로 본다. 기다리는 일이 없기 때문이다.
     const said = doc.kind === "report" && agent.lastUserAt > time(doc.shown) ? agent.lastUserAt : 0;
     const at = next ? time(next.at) : said;
@@ -87,7 +97,7 @@ export const itemsOf = (world: World, agent: Agent): WorkItem[] => (agent.work?.
   const child = kids(world, agent.id).filter(other => other.item === row.item).at(-1), agentId = row.agentId && world.by[row.agentId] ? row.agentId : child?.id ?? row.agentId;
   return { ...row, ...(agentId ? { agentId } : {}), state: child && row.state === "planned" ? "doing" : row.state };
 });
-export const secretaryOf = (world: World) => world.agents.filter(agent => agent.role === "secretary" && !agent.parent && !agent.archived).sort((a, b) => Math.max(b.lastUserAt, b.startedAt) - Math.max(a.lastUserAt, a.startedAt))[0];
+export const secretaryOf = (world: World, channel = CHIEF_CHANNEL) => world.agents.filter(agent => agent.role === "secretary" && (agent.channel ?? CHIEF_CHANNEL) === channel && !agent.consultation && !agent.parent && !agent.archived).sort((a, b) => Math.max(b.lastUserAt, b.startedAt) - Math.max(a.lastUserAt, a.startedAt))[0];
 export const runTitle = (agent: Agent) => agent.work?.title ?? agent.title;
 export const docName = { plan: "계획서", question: "질문", report: "보고서", handoff: "인계 제안" } as const;
 export const docLabel = (doc: Doc) => [docName[doc.kind], doc.turn, doc.version > 1 || doc.kind === "plan" && !doc.turn ? `${doc.version}판` : null].filter(Boolean).join(" ");

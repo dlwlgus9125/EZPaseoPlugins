@@ -40,13 +40,13 @@ function openSideThere(client: Client, workspaceId: string, agentId: string, ope
 }
 
 /** 프로젝트의 그래프는 지금 보던 워크스페이스 탭 배치로 연다. */
-export function openGraph(client: Client, navigation: Navigation, agent: Agent, compact: boolean, hostId: string) {
+export function openGraph(client: Client, navigation: Navigation, agent: Agent, compact: boolean, hostId: string, depth: number) {
   if (!agent.workspaceId) return;
   const layout = client.workspaceLayout(agent.workspaceId);
   layout.open({ panelId: "paseo/agent", params: { agentId: agent.id } });
   if (!navigation) { showGraph(layout, agent.id); return; }
   navigation?.openWorkspace({ workspaceId: agent.workspaceId });
-  leaveTo(client, agent.workspaceId, compact ? { panel: "projects", hostId } : undefined);
+  leaveTo(client, agent.workspaceId, { panel: "projects", hostId, depth }, !compact);
   openSideThere(client, agent.workspaceId, agent.id, target => showGraph(target, agent.id));
 }
 
@@ -59,10 +59,10 @@ function showGraph(layout: Layout, agentId: string | undefined) {
 
 type ListProps = {
   client: Client; hostId: string; workspaceId: string; /** 오른쪽 칸의 타일은 그 워크스페이스에서 보던 대화를 고른다 */ agentId: string | undefined;
-  navigation?: Navigation; compact: boolean;
+  navigation?: Navigation; compact: boolean; /** 이 타일이 놓인 겹 */ depth: number;
 };
 
-function useChoices({ client, hostId, workspaceId, agentId, navigation, compact }: ListProps) {
+function useChoices({ client, hostId, workspaceId, agentId, navigation, compact, depth }: ListProps) {
   const paseo = usePaseo(), toast = useToast(), busy = useRef(false), mounted = useRef(true);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const graph = useSideTile("graph", hostId), slides = useSideTile("slides", hostId);
@@ -85,7 +85,7 @@ function useChoices({ client, hostId, workspaceId, agentId, navigation, compact 
         if (browser) layout.focus(browser.id);
         else openBrowserBeside(layout, workspaceId, navigation, { agentId, fail: error => toast.error(String(error)) });
         if (browser) navigation?.openWorkspace({ workspaceId });
-        if (agentId) leaveTo(client, workspaceId, compact ? { talk: agentId, hostId } : undefined);
+        if (agentId) leaveTo(client, workspaceId, compact ? { talk: agentId, hostId, depth } : undefined);
         return;
       }
       const open = (target: Layout) => {
@@ -104,7 +104,7 @@ function useChoices({ client, hostId, workspaceId, agentId, navigation, compact 
         }
       };
       if (agentId && navigation) {
-        leaveTo(client, workspaceId, compact ? { talk: agentId, hostId } : undefined);
+        leaveTo(client, workspaceId, { talk: agentId, hostId, depth }, !compact);
         navigation.openWorkspace({ workspaceId });
         openSideThere(client, workspaceId, agentId, open);
       } else open(layout);

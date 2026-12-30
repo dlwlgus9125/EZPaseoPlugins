@@ -14,12 +14,6 @@ export const dayOf = (at: string) => { const day = new Date(at); return `${day.g
 const nothing = z.object({});
 /** 앱이 켜져 있는 동안 서버가 넘기기를 지켜본다. */
 export const watchHandoff = defineSubscription({ name: "handoff.watch", input: nothing, event: nothing });
-/** 마지막 비서 대화를 연다. fresh면 새 대화. 열지 못하면 까닭이 온다. */
-export const openSeat = defineRpc({ name: "secretary.open", input: z.object({ fresh: z.boolean() }), output: z.object({ id: z.string().optional(), problem: z.string().optional() }) });
-const seatRow = z.object({ id: z.string(), name: z.string(), at: z.string() });
-export type SeatRow = z.output<typeof seatRow>;
-/** 비서 대화들. 이름은 처음 하신 말씀이고, 최근 것이 위다. */
-export const listSeats = defineRpc({ name: "secretary.list", input: nothing, output: z.object({ rows: z.array(seatRow) }) });
 /** 기억이 바뀔 때마다 전체 목록이 온다. */
 export const watchMemory = defineSubscription({ name: "memory.watch", input: nothing, event: z.object({ items: z.array(memorySchema) }) });
 /** 화면에서 고치기, 지우기, 되돌리기. 이미 지워진 줄이면 done이 false다. */

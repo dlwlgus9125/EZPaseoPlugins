@@ -6,6 +6,11 @@ import { isStopped, topOf } from "./stop";
 import { readAgent, type Paseo } from "./store";
 
 export const RESUME = "Paseo가 꺼지면서 하던 답변이 끊겼습니다. 파일을 고치거나 밖으로 나가는 일은 이미 됐는지 먼저 확인하고, 되지 않은 것부터 이어 주십시오. 이미 끝났으면 다시 하지 않습니다.";
+type Ref = ReturnType<Paseo["agents"]["ref"]>;
+export function continueTurn(ref: Ref, turn: string, text = RESUME, detail?: Pick<NonNullable<Parameters<Ref["send"]>[1]>, "attachments">) {
+  return ref.send(text, { ...detail, activeTurnBehavior: "queue", messageId: `ez-again-${turn}` });
+}
+
 const turnSchema = z.record(z.string(), z.object({ turn: z.string(), at: z.string() })), file = () => path.join(dataHome(), "ez-orchestration", "turns.json");
 type Turns = z.output<typeof turnSchema>;
 /** 읽지 못하면 비운다. 잃어도 이어 가기를 한 번 놓칠 뿐이다. */
@@ -27,7 +32,7 @@ export async function resumeCut(paseo: Paseo) {
   for (const [id, { turn }] of left) try {
     const agent = await readAgent(paseo, id).catch(error => { if (/not found/i.test(String(error))) return null; throw error; }), what = fate(agent, !!agent && isStopped(await topOf(paseo, agent))); if (what === "keep") continue;
     // 같은 번호는 한 번만 받으므로, 보낸 뒤 지우기 전에 꺼져도 두 번 가지 않는다.
-    if (what === "resume") await paseo.agents.ref(id).send(RESUME, { activeTurnBehavior: "queue", messageId: `ez-again-${turn}` } as any);
+    if (what === "resume") await continueTurn(paseo.agents.ref(id), turn);
     change(turns => { if (turns[id]?.turn === turn) delete turns[id]; });
   } catch (error) { console.error("[이어 가기]", id, error); }
 }

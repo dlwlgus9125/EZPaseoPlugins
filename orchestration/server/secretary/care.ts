@@ -113,12 +113,14 @@ const within = (since: string | undefined, now: string, ms: number) => { const g
 const noWake = ({ wake: _wake, ...rest }: Ledger): Ledger => rest;
 
 /** 지금 깨울 때면 깨우는 글의 번호를 적은 장부를 준다. 먼저 적고 보낸다. 같은 번호는 Paseo가 한 번만 받으므로, 보낸 뒤 적기 전에 꺼져도 두 번 가지 않는다. 앞의 글이 살아 있으면 기다린다. 비서가 읽을 때 새로 온 것까지 함께 읽는다. */
-export function ring(ledger: Ledger, now: string, offset: number): Ledger {
-  const list = dues(ledger); if (ledger.wake) return list.length ? ledger : noWake(ledger);
-  const dark = night(now, offset), ready = list.filter(({ wait }) => wait.tries < LIMITS.retry.length && (wait.own || !dark) && !(wait.hold && Date.parse(wait.hold) > Date.parse(now) && Date.parse(wait.hold) - Date.parse(now) <= LIMITS.retry[2])); if (!ready.length) return ledger;
+export function ring(ledger: Ledger, now: string, offset: number, destination?: (due: Due) => string | undefined): Ledger {
+  const list = dues(ledger); if (ledger.wake) return list.some(({ wait }) => wait.call === ledger.wake!.id) ? ledger : noWake(ledger);
+  const dark = night(now, offset), eligible = list.filter(({ wait }) => wait.tries < LIMITS.retry.length && (wait.own || !dark) && !(wait.hold && Date.parse(wait.hold) > Date.parse(now) && Date.parse(wait.hold) - Date.parse(now) <= LIMITS.retry[2])); if (!eligible.length) return ledger;
+  const next = eligible.find(({ wait }) => wait.own) ?? eligible[0]!;
+  const to = destination?.(next), ready = destination ? eligible.filter(one => destination(one) === to) : eligible;
   // 직접 정하신 시각은 바로, 나머지는 잠깐 모아서 한 번에. 앞의 것과 사이를 둔다.
   if (!ready.some(({ wait }) => wait.own) && (ready.every(({ wait }) => wait.kind !== "work" && within(wait.due, now, LIMITS.settle)) || within(ledger.last, now, LIMITS.gap))) return ledger;
-  const id = newId("ez-wake"), mine = new Set(ready.map(({ wait }) => wait)); return { ...mapWaits(ledger, wait => mine.has(wait) ? { ...wait, call: id, tries: wait.tries + 1 } : wait), wake: { id, at: now, fails: 0 } };
+  const id = newId("ez-wake"), mine = new Set(ready.map(({ wait }) => wait)); return { ...mapWaits(ledger, wait => mine.has(wait) ? { ...wait, call: id, tries: wait.tries + 1 } : wait), wake: { id, at: now, fails: 0, ...(to ? { to } : {}) } };
 }
 /** 누구에게 보낼지를 보내기 전에 적는다. 보낸 뒤 적기 전에 꺼져도 다른 대화로 가지 않는다. */
 export const aim = (ledger: Ledger, id: string, to: string): Ledger => ledger.wake?.id === id && ledger.wake.to !== to ? { ...ledger, wake: { ...ledger.wake, to } } : ledger;
@@ -127,7 +129,11 @@ export const sent = (ledger: Ledger, id: string, now: string): Ledger => ledger.
 export const unsent = (ledger: Ledger, id: string, now: string): Ledger => ledger.wake?.id === id ? { ...ledger, wake: { ...ledger.wake, fails: ledger.wake.fails + 1, next: after(now, Math.min(5 * MIN, 15_000 * 2 ** ledger.wake.fails)) } } : ledger;
 
 /** 비서가 읽었다. 답변이 끝나야 알린 것이 된다. 부른 글은 할 일을 마쳤다. */
-export const readDue = (ledger: Ledger, by: string, turn?: string): Ledger => mapWaits(noWake(ledger), (wait, item) => wait.state === "due" && item.state === "active" ? { ...wait, state: "read", by, ...(turn ? { turn } : {}) } : wait);
+export function readDue(ledger: Ledger, by: string, turn?: string, accept: (due: Due) => boolean = () => true): Ledger {
+  const next = mapWaits(ledger, (wait, item) => wait.state === "due" && item.state === "active" && accept({ item, wait })
+    ? { ...wait, state: "read", by, ...(turn ? { turn } : {}) } : wait);
+  return next.wake && !dues(next).some(({ wait }) => wait.call === next.wake!.id) ? noWake(next) : next;
+}
 /** 지금 읽고 답변하는 중인 비서 대화들. 비서 대화가 둘이면 저마다 읽은 것만 끝낸다. */
 export const readers = (ledger: Ledger | null): string[] => [...new Set((ledger?.items ?? []).flatMap(item => item.waits.flatMap(wait => wait.state === "read" ? [wait.by ?? ""] : [])))];
 /** 그 대화가 그 답변에서 읽은 것인가. 답변의 번호를 모르면 대화만 본다. */

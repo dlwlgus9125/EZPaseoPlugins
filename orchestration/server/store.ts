@@ -3,7 +3,7 @@ import type { PluginHookContext } from "@getpaseo/plugin/server";
 
 export type Paseo = PluginHookContext["paseo"];
 export type Meta = Record<string, any>;
-export interface Snapshot { id: string; title?: string | null; labels?: Record<string, string> | null; metadata?: Meta | null; workspaceId?: string | null; cwd: string; provider: string; model?: string | null; lastUserMessageAt?: string | null; archivedAt?: string | null; updatedAt?: string | null; status: string }
+export interface Snapshot { id: string; title?: string | null; labels?: Record<string, string> | null; metadata?: Meta | null; workspaceId?: string | null; cwd: string; provider: string; model?: string | null; lastUserMessageAt?: string | null; archivedAt?: string | null; updatedAt?: string | null; status: string; activeTurn?: { turnId: string } | null }
 const queues = new Map<string, Promise<unknown>>();
 
 export const readAgent = async (paseo: Paseo, id: string) => ((await paseo.agents.ref(id).refresh())?.agent ?? null) as Snapshot | null;
@@ -12,10 +12,10 @@ export async function settle(write: () => Promise<unknown>) {
   for (let left = 100; ; left--) try { return await write(); } catch (error) { if (!left || !/not found/i.test(String(error))) throw error; await new Promise(done => setTimeout(done, 100)); }
 }
 /** make가 돌려준 칸만 덮어쓴다. undefined를 돌려주면 아무것도 쓰지 않는다. */
-export function change<T>(paseo: Paseo, id: string, make: (meta: Meta, agent: Snapshot) => { patch?: Meta; out: T }): Promise<T> {
+export function change<T>(paseo: Paseo, id: string, make: (meta: Meta, agent: Snapshot) => { patch?: Meta; out: T } | Promise<{ patch?: Meta; out: T }>): Promise<T> {
   const run = async () => {
     const agent = await readAgent(paseo, id); if (!agent) throw new Error(`대화를 찾지 못했습니다: ${id}`);
-    const { patch, out } = make(agent.metadata ?? {}, agent);
+    const { patch, out } = await make(agent.metadata ?? {}, agent);
     if (patch) await paseo.agents.ref(id).setMetadata(patch);
     return out;
   };

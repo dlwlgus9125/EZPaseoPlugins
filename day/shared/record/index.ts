@@ -4,3 +4,4 @@ export * from "./world";
 export * from "./answer";
 export * from "./seat";
 export * from "./allow";
+export * from "./channel";

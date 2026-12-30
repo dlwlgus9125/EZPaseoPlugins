@@ -1,5 +1,5 @@
 // 화면에 무엇을 보일지 정하는 곳. 그리지 않는다. 기록을 읽는 법은 shared/record에 있고 여기서는 줄의 순서와 이름만 만든다(docs/structure.md 4절).
-import { busy, docName, itemsOf, kids, owes, roleName, rootOf, runTitle, type Agent, type Doc, type Pending, type World } from "../shared/record";
+import { busy, docName, itemsOf, kids, owes, roleName, rootOf, runTitle, secretaryOf, type Agent, type Doc, type Pending, type World } from "../shared/record";
 
 export type RowKind = "permission" | "question" | "plan" | "handoff" | "report";
 /** 답을 기다리는 한 줄 */
@@ -34,7 +34,7 @@ export function waitingOf(world: World): Row[] {
   for (const doc of world.open) rows.push({ key: doc.agentId + ":" + doc.id, agentId: doc.agentId, kind: doc.kind, title: doc.input.title, at: Date.parse(doc.shown ?? doc.at), doc, label: join([docName[doc.kind] + (doc.turn ? ` ${doc.turn}` : ""), ...place(world.by[doc.agentId]!)]) });
   rows.sort((a, b) => rank[a.kind] - rank[b.kind] || a.at - b.at);
   const seen = new Set<string>();
-  return rows.filter(row => { if (row.kind === "handoff") return true; if (seen.has(row.agentId)) return false; seen.add(row.agentId); return true; });
+  return rows.filter(row => { if (row.kind === "handoff" || row.doc?.kind === "plan" && row.doc.dispatch) return true; if (seen.has(row.agentId)) return false; seen.add(row.agentId); return true; });
 }
 /** 오래 막혀 있는 권한 대기. 지금 허브의 "긴급"과 같은 30분이다. */
 export const urgent = (row: Row, now: number) => row.kind === "permission" && now - row.at > URGENT;
@@ -73,8 +73,26 @@ export function ringOf({ host, world, failed, noSecretary, waiting }: { host?: s
   return waiting ? "attention" : failed ? "needs-check" : world!.agents.some(agent => agent.running) ? "working" : "idle";
 }
 
-/** 지난 비서 대화. 가장 나중에 말한 것이 위다. */
-export const secretariesOf = (world: World) => world.agents.filter(agent => agent.role === "secretary" && !agent.parent && !agent.archived).sort((a, b) => spoke(b) - spoke(a));
+/** 그 채널의 비서 대화. 가장 나중에 말한 것이 위다. */
+export const secretariesOf = (world: World, channel: string) => world.agents.filter(agent => agent.role === "secretary" && agent.channel === channel && !agent.parent && !agent.archived).sort((a, b) => spoke(b) - spoke(a));
+/** 허브에서 끝까지 본 답. Paseo는 대화가 화면에 새로 들어올 때만 읽음으로 적어, 보는 동안 온 답이 읽지 않은 채로 남는다. */
+const seen = new Map<string, number>();
+export const saw = (agent?: Agent) => { if (agent) agent.running ? seen.delete(agent.id) : seen.set(agent.id, agent.lastUserAt); };
+/** 눌렀을 때 열리는 대화에 아직 보지 않으신 답이 있는 채널. 보고 있는 대화는 뺀다. */
+export const unreadOf = (world: World, channels: readonly { id: string }[], shown: string | null) => new Set(channels.filter(({ id }) => { const last = secretaryOf(world, id); return !!last?.unread && last.id !== shown && seen.get(last.id) !== last.lastUserAt; }).map(({ id }) => id));
+/** 머리줄에 다 들어가지 않으면 끝을 "더보기"에 내준다. 고른 채널은 그 안에 숨지 않는다. */
+export function fitTabs<T extends { id: string }>(channels: readonly T[], widths: readonly number[], more: number, room: number, current: string): readonly T[] {
+  if (widths.reduce((sum, one) => sum + one, 0) <= room) return channels;
+  const wide = (one: T) => widths[channels.indexOf(one)]!, picked = channels.find(one => one.id === current), fit: T[] = []; let left = room - more;
+  for (const one of channels) { if (wide(one) > left) break; fit.push(one); left -= wide(one); }
+  if (picked && !fit.includes(picked)) { left -= wide(picked); while (fit.length && left < 0) left += wide(fit.pop()!); fit.push(picked); }
+  return fit;
+}
+/** "더보기" 안에 새 답이 있는 채널이 있는가 */
+export const unseen = (channels: readonly { id: string }[], shown: readonly { id: string }[], unread: ReadonlySet<string>) => channels.some(one => unread.has(one.id) && !shown.includes(one));
+/** 메뉴의 어디인가. 뒤로 가기는 한 단계씩 돌아온다. */
+export type Menu = { at: "past" } | { at: "all" } | { at: "manage" } | { at: "edit"; id: string } | { at: "old"; id: string };
+export const menuBack = (menu: Menu): Menu | null => menu.at === "old" ? { at: "edit", id: menu.id } : menu.at === "edit" ? { at: "manage" } : menu.at === "manage" ? { at: "past" } : null;
 export const spoke = (agent: Agent) => agent.lastUserAt || agent.startedAt;
 const two = (value: number) => String(value).padStart(2, "0");
 export const day = (at: number, now: number) => { const date = new Date(at).toDateString(); return date === new Date(now).toDateString() ? "오늘" : date === new Date(now - 24 * 60 * MINUTE).toDateString() ? "어제" : "이전 대화"; };

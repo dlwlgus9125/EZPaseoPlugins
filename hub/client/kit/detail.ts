@@ -5,3 +5,9 @@ import { createContext, type Context } from "react";
 type Open = (agentId: string, doc: string) => void;
 const app = globalThis as unknown as Record<symbol, Context<Open | null> | undefined>, key = Symbol.for("ez.detail");
 export const Detail = app[key] ??= createContext<Open | null>(null);
+/** 지금 옆 칸에서 읽는 문서("대화 번호 문서 번호"). 그 문서의 카드는 한 줄로 접혀, 답하는 단추가 한 화면에 한 곳만 있다. */
+const texts = globalThis as unknown as Record<symbol, Context<string | null> | undefined>, besideKey = Symbol.for("ez.detail.beside");
+export const Beside = texts[besideKey] ??= createContext<string | null>(null);
+/** 카드에서 만든 채널로 옮겨 가는 법. 채널을 보이는 화면 안에서만 있다. */
+const moves = globalThis as unknown as Record<symbol, Context<((channelId: string) => void) | null> | undefined>, channelKey = Symbol.for("ez.detail.channel");
+export const ToChannel = moves[channelKey] ??= createContext<((channelId: string) => void) | null>(null);

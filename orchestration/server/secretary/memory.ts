@@ -53,6 +53,13 @@ export function listText(items: readonly Memory[], place?: string): string {
     ...(others.length ? [`다른 폴더의 기억은 뺐습니다. 그 폴더의 일이면 place를 적어 다시 읽습니다: ${others.join(", ")}`] : [])].join("\n");
 }
 
+export const memoryListTool = defineAgentTool({
+  name: "ez_memory", title: "기억 읽기", description: "지금 기억을 읽습니다. 관련 폴더가 있으면 place에 전체 경로를 적습니다.",
+  input: z.strictObject({ op: z.literal("list"), place: z.string().trim().min(1).optional() }),
+  execute: ({ op, place }) => op === "list" ? { text: listText(readMemory(), place) } :
+    { isError: true, text: "논의에서는 기억을 읽을 수 있습니다. op에 list를 적어 주세요." },
+});
+
 export const memoryTool = defineAgentTool({
   name: "ez_memory", title: "기억", description: "사용자에 대해 기억하는 것. 어느 op든 지금 목록 전체를 돌려준다. 사용자가 화면에서 고치거나 지울 수 있으니 쓸 때마다 다시 읽는다.",
   input: z.object({

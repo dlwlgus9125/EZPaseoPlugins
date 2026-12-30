@@ -34,9 +34,10 @@ export const docInputs = {
   report: z.object({ title: text, done: z.array(text).min(1), notDone: z.array(text), decided: z.array(text), grantsUsed: z.array(text), verified: z.array(z.object({ command: text, result: text })).min(1), /** 만든 파일. 전에 낸 보고서에는 없다 */ made: z.array(text).optional() }),
 };
 export type DocInput = { [K in DocKind]: z.output<(typeof docInputs)[K]> };
+export const dispatchSchema = z.object({ size: z.enum(["lead", "command"]), where: text, output: z.array(text).min(1), keep: z.array(text), found: z.array(text), words: z.array(text).min(1), start: z.object({ seq: z.number(), at: z.iso.datetime() }).optional(), traits: z.array(text).optional() });
 const docBase = { id: text, version: z.number().int().min(1), run: text, at: text, /** 답변이 끝나 화면에 보인 때. 없으면 아직 보이지 않는다 */ shown: text.optional(), /** 넘기기를 눌러 연 대화 */ opened: text.optional() };
 export const docSchema = z.discriminatedUnion("kind", [
-  z.object({ ...docBase, kind: z.literal("plan"), input: docInputs.plan }),
+  z.object({ ...docBase, kind: z.literal("plan"), input: docInputs.plan, dispatch: dispatchSchema.optional() }),
   z.object({ ...docBase, kind: z.literal("handoff"), input: docInputs.handoff }),
   z.object({ ...docBase, kind: z.literal("question"), input: docInputs.question }),
   z.object({ ...docBase, kind: z.literal("report"), input: docInputs.report }),
@@ -46,6 +47,10 @@ export type StoredDoc = z.output<typeof docSchema>;
 /** 답은 문서마다 따로 적는다. 두 화면이 서로 다른 문서에 동시에 답해도 덮이지 않는다. */
 export const answerKey = (doc: string) => `ez.answer.${doc}`;
 export const answerSchema = z.object({ choice: z.enum(["yes", "no", "fix", "pick"]), text: z.string().optional(), at: text, /** 단추가 아니라 대화에서 말로 받은 답. 도구가 적는다 */ said: z.boolean().optional() });
+export const dispatchAnswerKey = (doc: string) => `ez.dispatch.answer.${doc}`;
+export const dispatchAnswerSchema = z.object({ digest: text, answer: answerSchema, notified: z.boolean().optional() });
+export const dispatchedPlanKey = "ez.dispatch.source";
+export const dispatchReadyKey = (doc: string) => `ez.dispatch.ready.${doc}`;
 export type Answer = z.output<typeof answerSchema>;
 export const guideSchema = z.object({ from: text, id: text, name: text, rev: z.number().int(), chars: z.number().int(), sha: text, at: text, text: z.string() });
 export type Guide = z.output<typeof guideSchema>;
